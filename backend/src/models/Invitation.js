@@ -2,20 +2,31 @@ const mongoose = require('mongoose');
 
 const invitationSchema = new mongoose.Schema(
   {
-    departmentId: { type: mongoose.Schema.Types.ObjectId, ref: 'Department', required: true, index: true },
-    createdBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User', required: true },
+    departmentId: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'Department',
+      required: true,
+    },
+    createdBy: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'User',
+      required: true,
+    },
     hostPhoneNumber: { type: String, required: true, trim: true },
-    visitType: { type: String, enum: ['single', 'group'], default: 'single' },
-    groupOrOrganizationName: { type: String, trim: true },
-    purpose: { type: String, required: true, minlength: 5, maxlength: 500 },
-    scheduledDate: { type: Date, required: true, index: true },
+    invitationType: {
+      type: String,
+      enum: ['single', 'group'],
+      default: 'single',
+    },
+    groupName: { type: String, default: '', trim: true },
+    purpose: { type: String, required: true, trim: true },
+    scheduledDate: { type: Date, required: true },
     status: {
       type: String,
+      enum: ['pending', 'approved', 'sent_back', 'rejected'],
       default: 'pending',
-      index: true,
     },
-    reviewedBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User', default: null },
-    reviewNote: { type: String, default: null },
+    gatekeeperFeedback: { type: String, default: '', trim: true },
   },
   { timestamps: true }
 );

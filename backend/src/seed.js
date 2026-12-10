@@ -1,63 +1,68 @@
 require('dotenv').config();
 const mongoose = require('mongoose');
 const bcrypt = require('bcryptjs');
+
 const Department = require('./models/Department');
 const User = require('./models/User');
-
-const DEPARTMENTS = [
-  { name: 'Human Resources', code: 'DEPT-01', contactPhone: '+251911000001' },
-  { name: 'Information Technology', code: 'DEPT-02', contactPhone: '+251911000002' },
-  { name: 'Finance', code: 'DEPT-03', contactPhone: '+251911000003' },
-  { name: 'Operations', code: 'DEPT-04', contactPhone: '+251911000004' },
-  { name: 'Engineering', code: 'DEPT-05', contactPhone: '+251911000005' },
-  { name: 'Procurement', code: 'DEPT-06', contactPhone: '+251911000006' },
-  { name: 'Legal and Compliance', code: 'DEPT-07', contactPhone: '+251911000007' },
-  { name: 'Sales and Marketing', code: 'DEPT-08', contactPhone: '+251911000008' },
-  { name: 'Administration', code: 'DEPT-09', contactPhone: '+251911000009' },
-  { name: 'Executive Office', code: 'DEPT-10', contactPhone: '+251911000010' },
-];
+const Invitation = require('./models/Invitation');
+const GuestMember = require('./models/GuestMember');
+const AuditLog = require('./models/AuditLog');
 
 async function seed() {
   await mongoose.connect(process.env.MONGO_URI);
-  const passwordHash = await bcrypt.hash('Pass1234!', 10);
+  console.log('Connected to MongoDB for seeding...');
 
-  for (const dept of DEPARTMENTS) {
-    const doc = await Department.findOneAndUpdate(
-      { code: dept.code },
-      dept,
-      { upsert: true, new: true }
-    );
+  await Promise.all([
+    Department.deleteMany({}),
+    User.deleteMany({}),
+    Invitation.deleteMany({}),
+    GuestMember.deleteMany({}),
+    AuditLog.deleteMany({}),
+  ]);
 
-    const deptPhone = '+251912' + dept.code.slice(-2) + '0001';
-    await User.findOneAndUpdate(
-      { phoneNumber: deptPhone },
-      {
-        fullName: dept.name + ' Lead',
-        phoneNumber: deptPhone,
-        passwordHash,
-        role: 'department',
-        departmentId: doc._id,
-      },
-      { upsert: true, new: true }
-    );
-  }
+  const [engDept, hrDept] = await Department.insertMany([
+    { name: 'Engineering', code: 'ENG', building: 'Block A', floor: '2nd Floor' },
+    { name: 'Human Resources', code: 'HR', building: 'Main Admin', floor: '1st Floor' },
+  ]);
 
-  await User.findOneAndUpdate(
-    { phoneNumber: '+251911999999' },
+  const [adminHash, leadHash, gateHash] = await Promise.all([
+    bcrypt.hash('admin123', 10),
+    bcrypt.hash('lead123', 10),
+    bcrypt.hash('gate123', 10),
+  ]);
+
+  await User.insertMany([
+    {
+      fullName: 'System Admin',
+      phoneNumber: '+251900000001',
+      passwordHash: adminHash,
+      role: 'admin',
+      departmentId: null,
+    },
+    {
+      fullName: 'Engineering Lead',
+      phoneNumber: '+251900000002',
+      passwordHash: leadHash,
+      role: 'department_lead',
+      departmentId: engDept._id,
+    },
     {
       fullName: 'Main Gatekeeper',
-      phoneNumber: '+251911999999',
-      passwordHash,
+      phoneNumber: '+251900000003',
+      passwordHash: gateHash,
       role: 'gatekeeper',
+      departmentId: null,
     },
-    { upsert: true, new: true }
-  );
+  ]);
 
-  console.log('Seeded 10 departments, 10 department users, and 1 gatekeeper (password: Pass1234!)');
+  console.log('Seed complete!');
+  console.log('Admin:      +251900000001 / admin123');
+  console.log('Dept Lead:  +251900000002 / lead123  (Engineering)');
+  console.log('Gatekeeper: +251900000003 / gate123');
   await mongoose.disconnect();
 }
 
 seed().catch((err) => {
-  console.error(err);
+  console.error('Seed failed:', err);
   process.exit(1);
 });

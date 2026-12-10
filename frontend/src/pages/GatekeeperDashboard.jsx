@@ -1,122 +1,183 @@
-// src/pages/GatekeeperDashboard.jsx
 import { useEffect, useState } from 'react';
 import api from '../services/api';
 import StatusBadge from '../components/StatusBadge';
 
 export default function GatekeeperDashboard() {
   const [invitations, setInvitations] = useState([]);
-  const [notes, setNotes] = useState({});
-  const [checkQuery, setCheckQuery] = useState('');
-  const [checkResult, setCheckResult] = useState('');
+  const [feedbackMap, setFeedbackMap] = useState({});
+  const [checkinInput, setCheckinInput] = useState('');
+  const [checkinResult, setCheckinResult] = useState(null);
   const [error, setError] = useState('');
+  const [message, setMessage] = useState('');
 
-  const loadAll = async () => {
+  const loadInvitations = async () => {
     try {
       const res = await api.get('/invitations');
       setInvitations(res.data);
     } catch (err) {
-      setError(err.response?.data?.message || 'Could not load queue');
+      setError(err.response?.data?.message || 'Failed to load invitations');
     }
   };
 
   useEffect(() => {
-    loadAll();
+    loadInvitations();
   }, []);
 
   const handleDecision = async (id, action) => {
     setError('');
+    setMessage('');
+    const note = (feedbackMap[id] || '').trim();
+
+    if (action === 'send_back' && !note) {
+      setError('Please enter a feedback note before sending back an invitation.');
+      return;
+    }
+
     try {
-      await api.patch(`/invitations/${id}/decision`, {
+      const res = await api.patch(`/invitations/${id}/decision`, {
         action,
-        feedback: notes[id] || '',
+        feedback: note,
       });
-      loadAll();
+      setMessage(`Invitation updated: ${res.data.status.toUpperCase()}`);
+      loadInvitations();
     } catch (err) {
-      setError(err.response?.data?.message || 'Action failed');
+      setError(err.response?.data?.message || 'Decision failed');
     }
   };
 
   const handleCheckIn = async (e) => {
     e.preventDefault();
-    setCheckResult('');
     setError('');
+    setMessage('');
+    setCheckinResult(null);
+
     try {
-      const isToken = checkQuery.trim().toUpperCase().startsWith('PASS-');
-      const payload = isToken ? { passToken: checkQuery.trim() } : { phoneNumber: checkQuery.trim() };
+      const trimmed = checkinInput.trim();
+      const isToken = trimmed.toUpperCase().startsWith('PASS-');
+      const payload = isToken ? { passToken: trimmed } : { phoneNumber: trimmed };
       const res = await api.post('/invitations/check-in', payload);
-      setCheckResult(res.data.message || 'Guest checked in!');
-      setCheckQuery('');
-      loadAll();
+      setCheckinResult(res.data);
+      setCheckinInput('');
+      loadInvitations();
     } catch (err) {
-      setError(err.response?.data?.message || 'Check-in failed');
+      setError(err.response?.data?.message || 'Check-in denied');
     }
   };
 
   return (
-    <div className="grid-2">
-      <div className="card">
-        <h2>Gate Arrival Check-In</h2>
-        <p style={{ color: 'var(--muted)', fontSize: '0.9rem' }}>
-          Enter an approved guest&apos;s phone number or <code>PASS-...</code> code upon arrival.
-        </p>
+    <div>
+      {message && <div className="success-msg">{message}</div>}
+      {error && <div className="error-msg">{error}</div>}
 
-        {checkResult && <div className="success-msg">{checkResult}</div>}
-
-        <form onSubmit={handleCheckIn}>
-          <label>Guest Phone Number or Pass Token</label>
+      <div className="card" style={{ marginBottom: '1.25rem' }}>
+        <h2 style={{ marginTop: 0 }}>Gate Arrival Check-In (Verify Pass &amp; Destination Department)</h2>
+        <form onSubmit={handleCheckIn} style={{ display: 'flex', gap: '0.6rem', flexWrap: 'wrap' }}>
           <input
-            value={checkQuery}
-            onChange={(e) => setCheckQuery(e.target.value)}
-            placeholder="+2519... or PASS-XXXX"
+            style={{ flex: 1, minWidth: '240px' }}
+            value={checkinInput}
+            onChange={(e) => setCheckinInput(e.target.value)}
+            placeholder="Scan or enter PASS-XXXXXX or guest phone number"
             required
           />
-          <button type="submit" className="success" style={{ width: '100%' }}>Verify &amp; Check In Guest</button>
+          <button type="submit" className="success">
+            Verify &amp; Check In Guest
+          </button>
         </form>
-      </div>
 
-      <div>
-        <h2>All Department Invitations ({invitations.length})</h2>
-        {error && <div className="error-msg">{error}</div>}
-        {invitations.length === 0 && <div className="card">No invitations submitted yet.</div>}
-
-        {invitations.map((inv) => (
-          <div key={inv._id} className="card">
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-              <strong>
-                [{inv.department?.code || 'DEPT'}] {inv.groupName || inv.purpose}
-              </strong>
-              <StatusBadge status={inv.status} />
-            </div>
-            <p style={{ color: 'var(--muted)', fontSize: '0.88rem', margin: '0.35rem 0' }}>
-              Host: {inv.createdBy?.fullName} &bull; {new Date(inv.scheduledDate || inv.visitDate).toLocaleString()}
-            </p>
-
-            {inv.guests?.map((g) => (
-              <div key={g._id} className="guest-chip">
-                <span>{g.fullName} ({g.phoneNumber})</span>
-                <span>
-                  {g.passToken ? g.passToken : 'Pending'}
-                  {g.checkedIn ? ' • Arrived' : ''}
-                </span>
-              </div>
-            ))}
-
-            {inv.status === 'pending' && (
-              <div style={{ marginTop: '0.85rem' }}>
-                <input
-                  placeholder="Feedback note (required if sending back or rejecting)"
-                  value={notes[inv._id] || ''}
-                  onChange={(e) => setNotes({ ...notes, [inv._id]: e.target.value })}
-                />
-                <div className="row-actions">
-                  <button className="success" onClick={() => handleDecision(inv._id, 'approve')}>Approve &amp; Issue Pass</button>
-                  <button className="warning" onClick={() => handleDecision(inv._id, 'send_back')}>Send Back</button>
-                  <button className="danger" onClick={() => handleDecision(inv._id, 'reject')}>Reject</button>
-                </div>
+        {checkinResult && (
+          <div className="success-msg" style={{ marginTop: '0.85rem' }}>
+            <div style={{ fontSize: '1.02rem', fontWeight: 700 }}>{checkinResult.message}</div>
+            {checkinResult.department && (
+              <div style={{ marginTop: '0.25rem' }}>
+                <strong>Allowed Department:</strong> {checkinResult.department.name} (
+                {checkinResult.department.code})
+                {checkinResult.purpose ? ` • Purpose: ${checkinResult.purpose}` : ''}
               </div>
             )}
           </div>
-        ))}
+        )}
+      </div>
+
+      <div className="card">
+        <h2 style={{ marginTop: 0 }}>All Department Invitations ({invitations.length})</h2>
+        {invitations.length === 0 ? (
+          <p style={{ color: 'var(--muted)' }}>No invitations in queue.</p>
+        ) : (
+          invitations.map((inv) => {
+            const dept = inv.departmentId;
+            return (
+              <div key={inv._id} className="inv-card">
+                <div className="inv-header">
+                  <div>
+                    <strong>
+                      [{dept?.code || 'DEPT'}] {dept?.name || 'Department'} —{' '}
+                      {inv.groupName || inv.purpose}
+                    </strong>
+                    <div style={{ fontSize: '0.85rem', color: 'var(--muted)' }}>
+                      Purpose: {inv.purpose} • Host: {inv.createdBy?.fullName || 'Lead'} (
+                      {inv.hostPhoneNumber}) • Date: {new Date(inv.scheduledDate).toLocaleString()}
+                    </div>
+                  </div>
+                  <StatusBadge status={inv.status} />
+                </div>
+
+                {(inv.guests || []).map((g) => (
+                  <div key={g._id} className="guest-row">
+                    <div>
+                      <strong>{g.fullName}</strong> • {g.phoneNumber}
+                      {g.idNumber ? ` • ID: ${g.idNumber}` : ''}
+                    </div>
+                    <div style={{ display: 'flex', gap: '0.4rem', alignItems: 'center' }}>
+                      {g.passToken && <span className="token-badge">{g.passToken}</span>}
+                      <span className={`checkin-tag ${g.checkedIn ? 'checkin-yes' : 'checkin-no'}`}>
+                        {g.checkedIn ? 'Checked In' : 'Not Arrived'}
+                      </span>
+                    </div>
+                  </div>
+                ))}
+
+                {inv.gatekeeperFeedback && (
+                  <div className="feedback-box">
+                    <strong>Note:</strong> {inv.gatekeeperFeedback}
+                  </div>
+                )}
+
+                <div style={{ marginTop: '0.75rem' }}>
+                  <input
+                    value={feedbackMap[inv._id] || ''}
+                    onChange={(e) =>
+                      setFeedbackMap((prev) => ({ ...prev, [inv._id]: e.target.value }))
+                    }
+                    placeholder="Feedback note (required for Send Back, optional for Approve/Reject)"
+                  />
+                  <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap', marginTop: '0.5rem' }}>
+                    <button
+                      type="button"
+                      className="success"
+                      onClick={() => handleDecision(inv._id, 'approve')}
+                    >
+                      Approve &amp; Issue Pass
+                    </button>
+                    <button
+                      type="button"
+                      className="warn"
+                      onClick={() => handleDecision(inv._id, 'send_back')}
+                    >
+                      Send Back to Dept
+                    </button>
+                    <button
+                      type="button"
+                      className="danger"
+                      onClick={() => handleDecision(inv._id, 'reject')}
+                    >
+                      Reject
+                    </button>
+                  </div>
+                </div>
+              </div>
+            );
+          })
+        )}
       </div>
     </div>
   );

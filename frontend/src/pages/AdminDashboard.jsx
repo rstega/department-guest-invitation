@@ -5,7 +5,8 @@ export default function AdminDashboard() {
   const [departments, setDepartments] = useState([]);
   const [users, setUsers] = useState([]);
 
-  // Create Department form
+  // Create / Edit Department form
+  const [editingDeptId, setEditingDeptId] = useState(null);
   const [deptName, setDeptName] = useState('');
   const [deptCode, setDeptCode] = useState('');
   const [building, setBuilding] = useState('');
@@ -16,6 +17,7 @@ export default function AdminDashboard() {
   const [fullName, setFullName] = useState('');
   const [phoneNumber, setPhoneNumber] = useState('');
   const [password, setPassword] = useState('Pass1234!');
+  const [showPassword, setShowPassword] = useState(false);
   const [role, setRole] = useState('department_lead');
   const [departmentId, setDepartmentId] = useState('');
 
@@ -42,11 +44,30 @@ export default function AdminDashboard() {
     loadData();
   }, []);
 
+  const resetDeptForm = () => {
+    setEditingDeptId(null);
+    setDeptName('');
+    setDeptCode('');
+    setBuilding('');
+    setFloor('');
+  };
+
+  const startEditDept = (d) => {
+    setMessage('');
+    setError('');
+    setEditingDeptId(d._id);
+    setDeptName(d.name || '');
+    setDeptCode(d.code || '');
+    setBuilding(d.building || '');
+    setFloor(d.floor || '');
+  };
+
   const resetUserForm = () => {
     setEditingUserId(null);
     setFullName('');
     setPhoneNumber('');
     setPassword('Pass1234!');
+    setShowPassword(false);
     setRole('department_lead');
     setDepartmentId(departments[0]?._id || '');
   };
@@ -57,31 +78,52 @@ export default function AdminDashboard() {
     setEditingUserId(u._id);
     setFullName(u.fullName || '');
     setPhoneNumber(u.phoneNumber || '');
-    setPassword(''); // Leave blank unless changing password
+    setPassword('');
+    setShowPassword(false);
     setRole(u.role || 'department_lead');
     setDepartmentId(u.departmentId?._id || u.departmentId || departments[0]?._id || '');
   };
 
-  const handleAddDepartment = async (e) => {
+  const handleSaveDepartment = async (e) => {
     e.preventDefault();
     setMessage('');
     setError('');
     try {
-      const res = await api.post('/admin/departments', {
+      const payload = {
         name: deptName,
         code: deptCode,
         building,
         floor,
-      });
-      setMessage(`Department created: ${res.data.name} (${res.data.code})`);
-      setDeptName('');
-      setDeptCode('');
-      setBuilding('');
-      setFloor('');
-      setDepartmentId(res.data._id);
+      };
+
+      if (editingDeptId) {
+        const res = await api.put(`/admin/departments/${editingDeptId}`, payload);
+        setMessage(`Department updated: ${res.data.name} (${res.data.code})`);
+      } else {
+        const res = await api.post('/admin/departments', payload);
+        setMessage(`Department created: ${res.data.name} (${res.data.code})`);
+        setDepartmentId(res.data._id);
+      }
+      resetDeptForm();
       loadData();
     } catch (err) {
-      setError(err.response?.data?.message || 'Failed to create department');
+      setError(err.response?.data?.message || 'Failed to save department');
+    }
+  };
+
+  const handleDeleteDepartment = async (d) => {
+    const confirmed = window.confirm(`Delete department "${d.name} (${d.code})"?`);
+    if (!confirmed) return;
+
+    setMessage('');
+    setError('');
+    try {
+      const res = await api.delete(`/admin/departments/${d._id}`);
+      if (editingDeptId === d._id) resetDeptForm();
+      setMessage(res.data.message || 'Department deleted');
+      loadData();
+    } catch (err) {
+      setError(err.response?.data?.message || 'Failed to delete department');
     }
   };
 
@@ -135,13 +177,15 @@ export default function AdminDashboard() {
 
       <div className="grid-2">
         <div className="card">
-          <h2 style={{ marginTop: 0 }}>1. Create Company Department</h2>
-          <form onSubmit={handleAddDepartment}>
+          <h2 style={{ marginTop: 0 }}>
+            {editingDeptId ? '1. Edit Company Department' : '1. Create Company Department'}
+          </h2>
+          <form onSubmit={handleSaveDepartment}>
             <label>Department Name</label>
             <input
               value={deptName}
               onChange={(e) => setDeptName(e.target.value)}
-              placeholder="e.g. Logistics & Supply"
+              placeholder="e.g. Armament Engineering"
               required
             />
 
@@ -149,7 +193,7 @@ export default function AdminDashboard() {
             <input
               value={deptCode}
               onChange={(e) => setDeptCode(e.target.value)}
-              placeholder="e.g. LOG"
+              placeholder="e.g. ARM"
               required
             />
 
@@ -159,7 +203,7 @@ export default function AdminDashboard() {
                 <input
                   value={building}
                   onChange={(e) => setBuilding(e.target.value)}
-                  placeholder="e.g. Block B"
+                  placeholder="e.g. Block A"
                 />
               </div>
               <div>
@@ -167,26 +211,40 @@ export default function AdminDashboard() {
                 <input
                   value={floor}
                   onChange={(e) => setFloor(e.target.value)}
-                  placeholder="e.g. 3rd Floor"
+                  placeholder="e.g. 2nd Floor"
                 />
               </div>
             </div>
 
-            <button type="submit" style={{ marginTop: '0.9rem' }}>
-              Add Department
-            </button>
+            <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap', marginTop: '0.9rem' }}>
+              <button type="submit">
+                {editingDeptId ? 'Save Department' : 'Add Department'}
+              </button>
+              {editingDeptId && (
+                <button type="button" className="secondary" onClick={resetDeptForm}>
+                  Cancel Edit
+                </button>
+              )}
+            </div>
           </form>
 
           <h3 style={{ marginTop: '1.4rem' }}>Departments ({departments.length})</h3>
           {departments.map((d) => (
             <div key={d._id} className="guest-row">
               <div>
-                <strong>{d.name}</strong>{' '}
-                <span style={{ color: 'var(--muted)' }}>
-                  {[d.building, d.floor].filter(Boolean).join(' • ')}
-                </span>
+                <strong>{d.name}</strong> <span className="token-badge">{d.code}</span>
+                <div style={{ fontSize: '0.8rem', color: 'var(--muted)' }}>
+                  {[d.building, d.floor].filter(Boolean).join(' • ') || 'No building/floor set'}
+                </div>
               </div>
-              <span className="token-badge">{d.code}</span>
+              <div style={{ display: 'flex', gap: '0.4rem' }}>
+                <button type="button" className="secondary" onClick={() => startEditDept(d)}>
+                  Edit
+                </button>
+                <button type="button" className="danger" onClick={() => handleDeleteDepartment(d)}>
+                  Delete
+                </button>
+              </div>
             </div>
           ))}
         </div>
@@ -200,7 +258,7 @@ export default function AdminDashboard() {
             <input
               value={fullName}
               onChange={(e) => setFullName(e.target.value)}
-              placeholder="e.g. Selamawit Bekele"
+              placeholder="e.g. Armament Head"
               required
             />
 
@@ -215,13 +273,23 @@ export default function AdminDashboard() {
             <label>
               {editingUserId ? 'New Password (leave blank to keep current)' : 'Password'}
             </label>
-            <input
-              type="text"
-              value={password}
-              onChange={(e) => setPassword(e.target.value)}
-              placeholder={editingUserId ? 'Leave blank to keep existing password' : 'Enter password'}
-              required={!editingUserId}
-            />
+            <div style={{ display: 'flex', gap: '0.45rem', alignItems: 'center' }}>
+              <input
+                type={showPassword ? 'text' : 'password'}
+                value={password}
+                onChange={(e) => setPassword(e.target.value)}
+                placeholder={editingUserId ? 'Leave blank to keep existing password' : 'Enter password'}
+                required={!editingUserId}
+              />
+              <button
+                type="button"
+                className="secondary"
+                onClick={() => setShowPassword((prev) => !prev)}
+                style={{ whiteSpace: 'nowrap', padding: '0.55rem 0.8rem' }}
+              >
+                {showPassword ? 'Hide' : 'Show'}
+              </button>
+            </div>
 
             <label>Role</label>
             <select value={role} onChange={(e) => setRole(e.target.value)}>

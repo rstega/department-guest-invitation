@@ -151,6 +151,49 @@ app.post('/api/admin/departments', authMiddleware, requireAdmin, async (req, res
   }
 });
 
+app.put('/api/admin/departments/:id', authMiddleware, requireAdmin, async (req, res) => {
+  try {
+    const { name, code, building, floor } = req.body;
+    const department = await Department.findById(req.params.id);
+    if (!department) {
+      return res.status(404).json({ message: 'Department not found' });
+    }
+
+    if (name && name.trim()) department.name = name.trim();
+    if (code && code.trim()) department.code = code.trim().toUpperCase();
+    department.building = (building ?? department.building).trim();
+    department.floor = (floor ?? department.floor).trim();
+
+    await department.save();
+    res.json(department);
+  } catch (err) {
+    if (err.code === 11000) {
+      return res.status(400).json({ message: 'Another department already uses that name or code' });
+    }
+    res.status(400).json({ message: err.message });
+  }
+});
+
+app.delete('/api/admin/departments/:id', authMiddleware, requireAdmin, async (req, res) => {
+  try {
+    const assignedUser = await User.findOne({ departmentId: req.params.id }).lean();
+    if (assignedUser) {
+      return res.status(400).json({
+        message: `Cannot delete: ${assignedUser.fullName} is still assigned to this department. Reassign or delete that user first.`,
+      });
+    }
+
+    const deleted = await Department.findByIdAndDelete(req.params.id);
+    if (!deleted) {
+      return res.status(404).json({ message: 'Department not found' });
+    }
+
+    res.json({ message: `Deleted department: ${deleted.name} (${deleted.code})` });
+  } catch (err) {
+    res.status(500).json({ message: err.message });
+  }
+});
+
 app.get('/api/admin/users', authMiddleware, requireAdmin, async (req, res) => {
   try {
     const users = await User.find()
@@ -209,6 +252,74 @@ app.post('/api/admin/users', authMiddleware, requireAdmin, async (req, res) => {
       return res.status(400).json({ message: 'A user with that phone number already exists' });
     }
     res.status(400).json({ message: err.message });
+  }
+});
+
+app.put('/api/admin/users/:id', authMiddleware, requireAdmin, async (req, res) => {
+  try {
+    const { fullName, phoneNumber, password, role, departmentId } = req.body;
+    const user = await User.findById(req.params.id);
+    if (!user) {
+      return res.status(404).json({ message: 'User not found' });
+    }
+
+    if (fullName && fullName.trim()) user.fullName = fullName.trim();
+    if (phoneNumber && phoneNumber.trim()) user.phoneNumber = phoneNumber.trim();
+
+    if (role) {
+      if (!['admin', 'department_lead', 'gatekeeper'].includes(role)) {
+        return res.status(400).json({ message: 'Invalid user role' });
+      }
+      user.role = role;
+    }
+
+    if (user.role === 'department_lead') {
+      if (!departmentId) {
+        return res.status(400).json({ message: 'Department selection is required for Department Lead' });
+      }
+      const dept = await Department.findById(departmentId).lean();
+      if (!dept) {
+        return res.status(404).json({ message: 'Selected department does not exist' });
+      }
+      user.departmentId = dept._id;
+    } else {
+      user.departmentId = null;
+    }
+
+    if (password && password.trim()) {
+      user.passwordHash = await bcrypt.hash(password.trim(), 10);
+    }
+
+    await user.save();
+
+    const updated = await User.findById(user._id)
+      .select('-passwordHash')
+      .populate('departmentId', 'name code building floor')
+      .lean();
+
+    res.json(updated);
+  } catch (err) {
+    if (err.code === 11000) {
+      return res.status(400).json({ message: 'Another user already uses that phone number' });
+    }
+    res.status(400).json({ message: err.message });
+  }
+});
+
+app.delete('/api/admin/users/:id', authMiddleware, requireAdmin, async (req, res) => {
+  try {
+    if (String(req.user._id) === String(req.params.id)) {
+      return res.status(400).json({ message: 'You cannot delete your own active Admin account' });
+    }
+
+    const deleted = await User.findByIdAndDelete(req.params.id);
+    if (!deleted) {
+      return res.status(404).json({ message: 'User not found' });
+    }
+
+    res.json({ message: `Deleted user: ${deleted.fullName}` });
+  } catch (err) {
+    res.status(500).json({ message: err.message });
   }
 });
 
@@ -545,69 +656,19 @@ mongoose
     console.error('MongoDB connection error:', err.message);
     process.exit(1);
   });
-  // Update an existing staff user (Admin only)
-app.put('/api/admin/users/:id', authMiddleware, requireAdmin, async (req, res) => {
-  try {
-    const { fullName, phoneNumber, password, role, departmentId } = req.body;
-    const user = await User.findById(req.params.id);
-    if (!user) {
-      return res.status(404).json({ message: 'User not found' });
+  mongoose
+  .connect(process.env.MONGO_URI)
+  .then(async () => {
+    console.log('MongoDB connected');
+
+    try {
+      const col = mongoose.connection.collection('guestmembers');
+      await col.updateMany({ passToken: '' }, { $unset: { passToken: '' } });
+      await col.dropIndex('passToken_1').catch(() => {});
+      await col.createIndex({ passToken: 1 }, { unique: true, sparse: true });
+    } catch (idxErr) {
+      console.error('Index sync warning:', idxErr.message);
     }
 
-    if (fullName && fullName.trim()) user.fullName = fullName.trim();
-    if (phoneNumber && phoneNumber.trim()) user.phoneNumber = phoneNumber.trim();
-
-    if (role) {
-      if (!['admin', 'department_lead', 'gatekeeper'].includes(role)) {
-        return res.status(400).json({ message: 'Invalid user role' });
-      }
-      user.role = role;
-    }
-
-    if (user.role === 'department_lead') {
-      if (!departmentId) {
-        return res.status(400).json({ message: 'Department selection is required for Department Lead' });
-      }
-      user.departmentId = departmentId;
-    } else {
-      user.departmentId = null;
-    }
-
-    // Only re-hash password if Admin typed a new one
-    if (password && password.trim()) {
-      user.passwordHash = await bcrypt.hash(password.trim(), 10);
-    }
-
-    await user.save();
-
-    const updated = await User.findById(user._id)
-      .select('-passwordHash')
-      .populate('departmentId', 'name code building floor')
-      .lean();
-
-    res.json(updated);
-  } catch (err) {
-    if (err.code === 11000) {
-      return res.status(400).json({ message: 'Another user already uses that phone number' });
-    }
-    res.status(400).json({ message: err.message });
-  }
-});
-
-// Delete a staff user (Admin only)
-app.delete('/api/admin/users/:id', authMiddleware, requireAdmin, async (req, res) => {
-  try {
-    if (String(req.user._id) === String(req.params.id)) {
-      return res.status(400).json({ message: 'You cannot delete your own active Admin account' });
-    }
-
-    const deleted = await User.findByIdAndDelete(req.params.id);
-    if (!deleted) {
-      return res.status(404).json({ message: 'User not found' });
-    }
-
-    res.json({ message: `Deleted user: ${deleted.fullName}` });
-  } catch (err) {
-    res.status(500).json({ message: err.message });
-  }
-});
+    app.listen(PORT, () => console.log(`Server running on port ${PORT}`));
+  })

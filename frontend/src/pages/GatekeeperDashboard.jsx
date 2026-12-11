@@ -4,6 +4,7 @@ import StatusBadge from '../components/StatusBadge';
 
 export default function GatekeeperDashboard() {
   const [invitations, setInvitations] = useState([]);
+  const [selectedDept, setSelectedDept] = useState('ALL');
   const [feedbackMap, setFeedbackMap] = useState({});
   const [checkinInput, setCheckinInput] = useState('');
   const [checkinResult, setCheckinResult] = useState(null);
@@ -64,13 +65,27 @@ export default function GatekeeperDashboard() {
     }
   };
 
+  // Distinct departments present in the invitation queue
+  const deptOptions = Array.from(
+    new Map(
+      invitations
+        .filter((inv) => inv.departmentId?._id)
+        .map((inv) => [inv.departmentId._id, inv.departmentId])
+    ).values()
+  );
+
+  const visibleInvitations =
+    selectedDept === 'ALL'
+      ? invitations
+      : invitations.filter((inv) => inv.departmentId?._id === selectedDept);
+
   return (
     <div>
       {message && <div className="success-msg">{message}</div>}
       {error && <div className="error-msg">{error}</div>}
 
       <div className="card" style={{ marginBottom: '1.25rem' }}>
-        <h2 style={{ marginTop: 0 }}>Gate Arrival Check-In (Verify Pass &amp; Destination Department)</h2>
+        <h2 style={{ marginTop: 0 }}>Gate Arrival Check-In (Verify Pass &amp; Inviting Department)</h2>
         <form onSubmit={handleCheckIn} style={{ display: 'flex', gap: '0.6rem', flexWrap: 'wrap' }}>
           <input
             style={{ flex: 1, minWidth: '240px' }}
@@ -91,6 +106,14 @@ export default function GatekeeperDashboard() {
               <div style={{ marginTop: '0.25rem' }}>
                 <strong>Allowed Department:</strong> {checkinResult.department.name} (
                 {checkinResult.department.code})
+                {[checkinResult.department.building, checkinResult.department.floor].filter(Boolean)
+                  .length > 0 &&
+                  ` • Location: ${[
+                    checkinResult.department.building,
+                    checkinResult.department.floor,
+                  ]
+                    .filter(Boolean)
+                    .join(', ')}`}
                 {checkinResult.purpose ? ` • Purpose: ${checkinResult.purpose}` : ''}
               </div>
             )}
@@ -99,22 +122,59 @@ export default function GatekeeperDashboard() {
       </div>
 
       <div className="card">
-        <h2 style={{ marginTop: 0 }}>All Department Invitations ({invitations.length})</h2>
-        {invitations.length === 0 ? (
+        <div
+          style={{
+            display: 'flex',
+            justifyContent: 'space-between',
+            alignItems: 'center',
+            flexWrap: 'wrap',
+            gap: '0.75rem',
+            marginBottom: '1rem',
+          }}
+        >
+          <h2 style={{ margin: 0 }}>All Department Invitations ({visibleInvitations.length})</h2>
+          <div style={{ minWidth: '220px' }}>
+            <select value={selectedDept} onChange={(e) => setSelectedDept(e.target.value)}>
+              <option value="ALL">All Departments ({invitations.length})</option>
+              {deptOptions.map((d) => (
+                <option key={d._id} value={d._id}>
+                  {d.name} ({d.code})
+                </option>
+              ))}
+            </select>
+          </div>
+        </div>
+
+        {visibleInvitations.length === 0 ? (
           <p style={{ color: 'var(--muted)' }}>No invitations in queue.</p>
         ) : (
-          invitations.map((inv) => {
+          visibleInvitations.map((inv) => {
             const dept = inv.departmentId;
             return (
               <div key={inv._id} className="inv-card">
                 <div className="inv-header">
                   <div>
-                    <strong>
-                      [{dept?.code || 'DEPT'}] {dept?.name || 'Department'} —{' '}
+                    <div
+                      style={{
+                        display: 'inline-block',
+                        background: '#dbeafe',
+                        color: '#1e40af',
+                        padding: '0.2rem 0.6rem',
+                        borderRadius: '6px',
+                        fontWeight: 700,
+                        fontSize: '0.85rem',
+                        marginBottom: '0.35rem',
+                      }}
+                    >
+                      Inviting Dept: {dept?.name || 'Department'} ({dept?.code || 'DEPT'})
+                      {[dept?.building, dept?.floor].filter(Boolean).length > 0 &&
+                        ` • ${[dept.building, dept.floor].filter(Boolean).join(', ')}`}
+                    </div>
+                    <div style={{ fontWeight: 700, fontSize: '1rem' }}>
                       {inv.groupName || inv.purpose}
-                    </strong>
+                    </div>
                     <div style={{ fontSize: '0.85rem', color: 'var(--muted)' }}>
-                      Purpose: {inv.purpose} • Host: {inv.createdBy?.fullName || 'Lead'} (
+                      Purpose: {inv.purpose} • Invited by: {inv.createdBy?.fullName || 'Dept Lead'} (
                       {inv.hostPhoneNumber}) • Date: {new Date(inv.scheduledDate).toLocaleString()}
                     </div>
                   </div>

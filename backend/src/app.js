@@ -8,6 +8,7 @@ const { createAuthMiddleware } = require('./middleware/auth');
 const { createAdminRoutes } = require('./routes/adminRoutes');
 const { createInvitationRoutes } = require('./routes/invitationRoutes');
 const { createHistoryRoutes } = require('./routes/historyRoutes');
+const { createGuardRoutes } = require('./routes/guardRoutes');
 const { errorHandler } = require('./utils/errors');
 
 function createApp({ getDb, getAuth }) {
@@ -72,6 +73,16 @@ function createApp({ getDb, getAuth }) {
         message: { code: 'RATE_LIMITED', message: 'Too many lookup requests. Please wait a few minutes.' },
       });
 
+  const pinLimiter = isTest
+    ? noopLimiter
+    : rateLimit({
+        windowMs: 15 * 60 * 1000,
+        max: 25,
+        standardHeaders: true,
+        legacyHeaders: false,
+        message: { code: 'RATE_LIMITED', message: 'Too many PIN attempts. Please wait a few minutes.' },
+      });
+
   app.use('/api', apiLimiter);
   app.use('/api/auth', authLimiter);
 
@@ -103,6 +114,7 @@ function createApp({ getDb, getAuth }) {
   app.use('/api', createAdminRoutes({ getDb, getAuth, requireAuth }));
   app.use('/api', createInvitationRoutes({ requireAuth, lookupLimiter }));
   app.use('/api', createHistoryRoutes({ requireAuth }));
+  app.use('/api', createGuardRoutes({ getAuth, requireAuth, pinLimiter }));
 
   app.use((_req, res) => {
     res.status(404).json({ code: 'NOT_FOUND', message: 'API route not found' });

@@ -75,6 +75,7 @@ const verifySchema = z.object({
   fullName: z.string().trim().max(140).optional().default(''),
   faydaQrText: z.string().max(32000).optional().default(''),
   mrzText: z.string().max(4000).optional().default(''),
+  scannedProfile: guestInputSchema.partial().optional().nullable(),
 });
 
 function escapeRegex(value) {
@@ -559,6 +560,18 @@ function createInvitationRoutes({ requireAuth, lookupLimiter }) {
             sex: parsed.sex,
             nationality: parsed.nationality,
             photoDataUrl: '',
+          };
+        } else if (data.scannedProfile) {
+          const sp = data.scannedProfile;
+          scanned = {
+            idType: sp.idType || 'manual',
+            fullName: sp.fullName || '',
+            idNumber: sp.idNumber || '',
+            dateOfBirth: sp.dateOfBirth || '',
+            expiryDate: sp.expiryDate || '',
+            sex: sp.sex || '',
+            nationality: sp.nationality || '',
+            photoDataUrl: sanitizePhotoDataUrl(sp.photoDataUrl),
           };
         }
 

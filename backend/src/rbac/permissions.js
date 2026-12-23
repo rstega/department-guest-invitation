@@ -72,6 +72,21 @@ const PERMISSION_CATALOG = {
       test: 'Send test bot notifications',
     },
   },
+  guard_roster: {
+    label: 'Security Guard Roster',
+    actions: {
+      create: 'Register new security guards & PINs',
+      read: 'View guard profiles, IDs & photos',
+      update: 'Edit guard details & reset PINs',
+      delete: 'Remove guard profiles',
+    },
+  },
+  guard_kiosk: {
+    label: 'Gate Guard Kiosk',
+    actions: {
+      manage_token: 'Issue expiring kiosk tokens & lock terminal to guard PIN screen',
+    },
+  },
 };
 
 const statement = {
@@ -83,6 +98,8 @@ const statement = {
   gate: ['verify', 'checkin', 'request_entry'],
   history: ['read_own', 'read_all'],
   bot: ['read', 'configure', 'test'],
+  guard_roster: ['create', 'read', 'update', 'delete'],
+  guard_kiosk: ['manage_token'],
 };
 
 const ac = createAccessControl(statement);
@@ -90,7 +107,7 @@ const ac = createAccessControl(statement);
 const SYSTEM_ROLE_DEFINITIONS = {
   admin: {
     name: 'System Admin',
-    description: 'Full access to departments, staff accounts, RBAC roles, bot settings, and all logs.',
+    description: 'Full access to departments, staff accounts, RBAC roles, guard roster, bot settings, and all logs.',
     permissions: {
       department: ['create', 'read', 'update', 'delete'],
       user: ['create', 'read', 'update', 'delete', 'set-role', 'ban', 'list', 'set-password'],
@@ -99,6 +116,8 @@ const SYSTEM_ROLE_DEFINITIONS = {
       gate: ['verify', 'checkin', 'request_entry'],
       history: ['read_own', 'read_all'],
       bot: ['read', 'configure', 'test'],
+      guard_roster: ['create', 'read', 'update', 'delete'],
+      guard_kiosk: ['manage_token'],
     },
   },
   department_lead: {
@@ -118,16 +137,20 @@ const SYSTEM_ROLE_DEFINITIONS = {
       invitation: ['read_all', 'approve', 'send_back', 'reject'],
       gate: ['verify', 'checkin', 'request_entry'],
       history: ['read_all'],
+      guard_roster: ['read'],
+      guard_kiosk: ['manage_token'],
     },
   },
   security: {
-    name: 'Door Security',
-    description: 'Verifies visitor IDs (Fayda QR / Passport MRZ) at the gate, checks approved guests in, and requests entry to specific departments.',
+    name: 'Lead Security Officer',
+    description: 'Verifies visitor IDs, requests entry to departments, manages the Security Guard roster & PINs, and unlocks Gate Kiosk terminals.',
     permissions: {
       department: ['read'],
       invitation: ['read_all'],
       gate: ['verify', 'checkin', 'request_entry'],
       history: ['read_all'],
+      guard_roster: ['create', 'read', 'update', 'delete'],
+      guard_kiosk: ['manage_token'],
     },
   },
   user: {

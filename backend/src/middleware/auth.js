@@ -1,17 +1,22 @@
 const { fromNodeHeaders } = require('better-auth/node');
 const Department = require('../models/Department');
 const Role = require('../models/Role');
+const SecurityGuard = require('../models/SecurityGuard');
+const GateTerminalToken = require('../models/GateTerminalToken');
+const { parseCookies, verifyKioskSession } = require('../utils/crypto');
 const {
   SYSTEM_ROLE_DEFINITIONS,
   mapToPlainPermissions,
   hasPermissionInMatrix,
 } = require('../rbac/permissions');
 
-/**
- * Resolve effective permissions for a user from:
- * 1) MongoDB Role collection (allows live Admin customization & custom roles)
- * 2) Built-in SYSTEM_ROLE_DEFINITIONS fallback
- */
+const KIOSK_GUARD_PERMISSIONS = {
+  department: ['read'],
+  invitation: ['read_all'],
+  gate: ['verify', 'checkin', 'request_entry'],
+  history: ['read_all'],
+};
+
 async function resolveUserPermissions(roleSlug) {
   const slug = String(roleSlug || 'user').toLowerCase();
   const dbRole = await Role.findOne({ slug }).lean();
@@ -38,7 +43,7 @@ async function resolveUserPermissions(roleSlug) {
 }
 
 /**
- * Hydrate req.user, req.session, and req.permissions from Better Auth's httpOnly session cookie.
+ * Hydrate req.user & req.permissions from Better Auth session OR active Gate Guard Kiosk session.
  */
 function createAuthMiddleware(getAuth) {
   return async function requireAuth(req, res, next) {
@@ -48,49 +53,84 @@ function createAuthMiddleware(getAuth) {
         headers: fromNodeHeaders(req.headers),
       });
 
-      if (!sessionData?.user) {
-        return res.status(401).json({
-          code: 'UNAUTHORIZED',
-          message: 'Authentication required. Please sign in.',
-        });
+      if (sessionData?.user) {
+        const rawUser = sessionData.user;
+        if (rawUser.banned || rawUser.isActive === false) {
+          return res.status(403).json({
+            code: 'ACCOUNT_DISABLED',
+            message: 'Your staff account has been deactivated.',
+          });
+        }
+
+        const effectiveRole = rawUser.customRole || rawUser.role || 'user';
+        const { roleSlug, roleName, permissions } = await resolveUserPermissions(effectiveRole);
+
+        let department = null;
+        if (rawUser.departmentId) {
+          department = await Department.findById(rawUser.departmentId)
+            .select('name code building floor botChatId')
+            .lean()
+            .catch(() => null);
+        }
+
+        req.authSession = sessionData.session;
+        req.user = {
+          id: rawUser.id,
+          _id: rawUser.id,
+          name: rawUser.name,
+          fullName: rawUser.name,
+          email: rawUser.email,
+          username: rawUser.username || rawUser.phoneNumber || rawUser.email,
+          phoneNumber: rawUser.phoneNumber || rawUser.username || '',
+          role: roleSlug,
+          roleName,
+          departmentId: department,
+          isActive: rawUser.isActive !== false,
+          isGuardKioskSession: false,
+        };
+        req.permissions = permissions;
+        return next();
       }
 
-      const rawUser = sessionData.user;
-      if (rawUser.banned || rawUser.isActive === false) {
-        return res.status(403).json({
-          code: 'ACCOUNT_DISABLED',
-          message: 'Your staff account has been deactivated.',
-        });
+      // Fall back to active Gate Guard PIN Kiosk session cookie
+      const cookies = parseCookies(req.headers.cookie);
+      const guardPayload = verifyKioskSession(cookies.gbi_guard_session);
+      if (guardPayload?.guardId && guardPayload?.terminalId) {
+        const [guard, terminal] = await Promise.all([
+          SecurityGuard.findById(guardPayload.guardId).lean(),
+          GateTerminalToken.findById(guardPayload.terminalId).lean(),
+        ]);
+        const terminalValid =
+          terminal && !terminal.revokedAt && new Date(terminal.expiresAt).getTime() > Date.now();
+        if (guard && guard.isActive && terminalValid) {
+          req.user = {
+            id: `guard:${guard._id}`,
+            _id: String(guard._id),
+            guardId: String(guard._id),
+            name: guard.fullName,
+            fullName: guard.fullName,
+            phoneNumber: guard.phoneNumber || '',
+            badgeId: guard.badgeId || '',
+            shift: guard.shift || '',
+            photoDataUrl: guard.photoDataUrl || '',
+            role: 'gate_guard',
+            roleName: 'Gate Guard (PIN)',
+            departmentId: null,
+            isActive: true,
+            isGuardKioskSession: true,
+            terminalLabel: terminal.label,
+            terminalExpiresAt: terminal.expiresAt,
+          };
+          req.permissions = KIOSK_GUARD_PERMISSIONS;
+          return next();
+        }
       }
 
-      const effectiveRole = rawUser.customRole || rawUser.role || 'user';
-      const { roleSlug, roleName, permissions } = await resolveUserPermissions(effectiveRole);
-
-      let department = null;
-      if (rawUser.departmentId) {
-        department = await Department.findById(rawUser.departmentId)
-          .select('name code building floor botChatId')
-          .lean()
-          .catch(() => null);
-      }
-
-      req.authSession = sessionData.session;
-      req.user = {
-        id: rawUser.id,
-        _id: rawUser.id,
-        name: rawUser.name,
-        fullName: rawUser.name,
-        email: rawUser.email,
-        username: rawUser.username || rawUser.phoneNumber || rawUser.email,
-        phoneNumber: rawUser.phoneNumber || rawUser.username || '',
-        role: roleSlug,
-        roleName,
-        departmentId: department,
-        isActive: rawUser.isActive !== false,
-      };
-      req.permissions = permissions;
-      next();
-    } catch (err) {
+      return res.status(401).json({
+        code: 'UNAUTHORIZED',
+        message: 'Authentication required. Please sign in.',
+      });
+    } catch {
       return res.status(401).json({
         code: 'UNAUTHORIZED',
         message: 'Invalid or expired session. Please sign in again.',
@@ -132,6 +172,7 @@ function requireAnyPermission(checks) {
 }
 
 module.exports = {
+  KIOSK_GUARD_PERMISSIONS,
   resolveUserPermissions,
   createAuthMiddleware,
   requirePermission,

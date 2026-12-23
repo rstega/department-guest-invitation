@@ -9,8 +9,11 @@ const AuditLog = require('./models/AuditLog');
 const Role = require('./models/Role');
 const BotSettings = require('./models/BotSettings');
 const NotificationLog = require('./models/NotificationLog');
+const SecurityGuard = require('./models/SecurityGuard');
+const GateTerminalToken = require('./models/GateTerminalToken');
 const { SYSTEM_ROLE_DEFINITIONS } = require('./rbac/permissions');
 const { createStaffUser } = require('./services/staffService');
+const { hashPin } = require('./utils/crypto');
 
 async function seed() {
   await mongoose.connect(env.MONGO_URI);
@@ -27,6 +30,8 @@ async function seed() {
     Role.deleteMany({}),
     BotSettings.deleteMany({}),
     NotificationLog.deleteMany({}),
+    SecurityGuard.deleteMany({}),
+    GateTerminalToken.deleteMany({}),
     db.collection('user').deleteMany({}),
     db.collection('session').deleteMany({}),
     db.collection('account').deleteMany({}),
@@ -97,11 +102,41 @@ async function seed() {
     notifyOnDecision: true,
   });
 
+  await SecurityGuard.insertMany([
+    {
+      fullName: 'Tadesse Bekele',
+      badgeId: 'GRD-101',
+      idType: 'badge',
+      idNumber: 'EMP-101',
+      phoneNumber: '+251911000101',
+      shift: 'Morning',
+      notes: 'Main Gate Post A — Verified Fayda & Badge on file.',
+      pinHash: hashPin('1234'),
+      isActive: true,
+      createdByName: 'System Seed',
+      updatedByName: 'System Seed',
+    },
+    {
+      fullName: 'Dawit Alemu',
+      badgeId: 'GRD-102',
+      idType: 'badge',
+      idNumber: 'EMP-102',
+      phoneNumber: '+251911000102',
+      shift: 'Afternoon',
+      notes: 'Main Gate Post B — Afternoon/Evening shift.',
+      pinHash: hashPin('5678'),
+      isActive: true,
+      createdByName: 'System Seed',
+      updatedByName: 'System Seed',
+    },
+  ]);
+
   console.log('Seed complete!');
   console.log('Admin:      +251900000001 / admin1234');
   console.log('Dept Lead:  +251900000002 / lead1234  (Engineering)');
   console.log('Gatekeeper: +251900000003 / gate1234');
   console.log('Security:   +251900000004 / sec12345');
+  console.log('Guards PIN: Tadesse Bekele (1234), Dawit Alemu (5678)');
   console.log('HR Dept:    ', hrDept.name);
 
   await mongoose.disconnect();

@@ -13,6 +13,8 @@ const AuditLog = require('../models/AuditLog');
 const Role = require('../models/Role');
 const BotSettings = require('../models/BotSettings');
 const NotificationLog = require('../models/NotificationLog');
+const SecurityGuard = require('../models/SecurityGuard');
+const GateTerminalToken = require('../models/GateTerminalToken');
 const { SYSTEM_ROLE_DEFINITIONS } = require('../rbac/permissions');
 const { createStaffUser } = require('../services/staffService');
 const { parseFaydaQr } = require('../utils/fayda');
@@ -98,6 +100,8 @@ describe('Integration: Better Auth, RBAC, Fayda Verify, Door Request & History',
       Role.deleteMany({}),
       BotSettings.deleteMany({}),
       NotificationLog.deleteMany({}),
+      SecurityGuard.deleteMany({}),
+      GateTerminalToken.deleteMany({}),
       db.collection('user').deleteMany({}),
       db.collection('session').deleteMany({}),
       db.collection('account').deleteMany({}),
@@ -323,5 +327,93 @@ describe('Integration: Better Auth, RBAC, Fayda Verify, Door Request & History',
     expect(verifyRes.status).toBe(200);
     expect(verifyRes.body.clearance).toBe('WELCOME');
     expect(verifyRes.body.welcome).toBe(true);
+
+    // Unregistered passport scannedProfile preserves scanned name/DOB/nationality instead of "Unknown"
+    const unregVerify = await secAgent.post('/api/invitations/verify').send({
+      idNumber: 'EP9998887',
+      fullName: 'TIGIST KASSA GEBEYE',
+      scannedProfile: {
+        fullName: 'TIGIST KASSA GEBEYE',
+        idType: 'passport',
+        idNumber: 'EP9998887',
+        dateOfBirth: '1995-03-14',
+        nationality: 'ETH',
+        expiryDate: '2031-03-14',
+        sex: 'F',
+      },
+    });
+    expect(unregVerify.status).toBe(200);
+    expect(unregVerify.body.clearance).toBe('NOT_FOUND');
+    expect(unregVerify.body.guest.fullName).toBe('TIGIST KASSA GEBEYE');
+    expect(unregVerify.body.guest.idNumber).toBe('EP9998887');
+    expect(unregVerify.body.guest.nationality).toBe('ETH');
+  });
+
+  it('supports Security Guard roster, expiring kiosk token switch, face-grid PIN login, and token revocation', async () => {
+    const secAgent = await loginAs('+251900000004', 'sec12345');
+
+    // Lead Security creates a guard profile with photo, ID, shift, notes & 4-digit PIN
+    const guardRes = await secAgent.post('/api/guards').send({
+      fullName: 'Abiyot Kebede',
+      pin: '4321',
+      badgeId: 'GRD-77',
+      idType: 'fayda',
+      idNumber: 'FIN-GUARD-77',
+      phoneNumber: '+251911778899',
+      shift: 'Night',
+      notes: 'Main Gate Night Shift Supervisor',
+      photoDataUrl: `data:image/webp;base64,${SAMPLE_WEBP_B64URL.replace(/-/g, '+').replace(/_/g, '/')}=`,
+    });
+    expect(guardRes.status).toBe(201);
+    expect(guardRes.body.pinHash).toBeUndefined();
+    const guardId = guardRes.body._id;
+
+    // Kiosk is locked before terminal token is issued
+    const lockedStatus = await request(app).get('/api/guards/kiosk/status');
+    expect(lockedStatus.body.unlocked).toBe(false);
+
+    // Lead Security switches device to Guard Kiosk (issues expiring token + signs out Lead Security)
+    const switchRes = await secAgent.post('/api/guards/terminals/switch').send({
+      label: 'Gate 1 Tablet',
+      expiresInHours: 12,
+    });
+    expect(switchRes.status).toBe(200);
+    expect(switchRes.body.unlocked).toBe(true);
+
+    // Lead Security's Better Auth session is now signed out, while terminal cookie unlocks kiosk
+    const meAfterSwitch = await secAgent.get('/api/me');
+    expect(meAfterSwitch.status).toBe(401);
+
+    const unlockedStatus = await secAgent.get('/api/guards/kiosk/status');
+    expect(unlockedStatus.status).toBe(200);
+    expect(unlockedStatus.body.unlocked).toBe(true);
+    expect(unlockedStatus.body.guards.some((g) => g._id === guardId)).toBe(true);
+
+    // Wrong PIN fails
+    const badPin = await secAgent.post('/api/guards/kiosk/pin-login').send({
+      guardId,
+      pin: '0000',
+    });
+    expect(badPin.status).toBe(401);
+
+    // Correct 4-digit PIN logs guard in with scoped gate permissions
+    const goodPin = await secAgent.post('/api/guards/kiosk/pin-login').send({
+      guardId,
+      pin: '4321',
+    });
+    expect(goodPin.status).toBe(200);
+    expect(goodPin.body.user.isGuardKioskSession).toBe(true);
+    expect(goodPin.body.permissions.gate).toContain('verify');
+
+    // Guard can verify visitors, but CANNOT access admin routes
+    const gateAccess = await secAgent.get('/api/departments');
+    expect(gateAccess.status).toBe(200);
+    const adminBlocked = await secAgent.get('/api/admin/users');
+    expect(adminBlocked.status).toBe(403);
+
+    // Lock guard session back to kiosk
+    await secAgent.post('/api/guards/kiosk/lock');
+    const meAfterLock = await secAgent.get('/api/me');
+    expect(meAfterLock.status).toBe(401);
   });
 });

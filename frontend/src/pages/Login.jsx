@@ -1,15 +1,19 @@
 import { useState } from 'react';
+import { Eye, EyeOff, Lock, Phone, Search, ShieldCheck } from 'lucide-react';
+import { authClient } from '../lib/authClient';
 import api from '../services/api';
+import { toUserMessage } from '../lib/errors';
+import Button from '../components/Button';
 
-export default function Login({ onLogin }) {
-  const [phoneNumber, setPhoneNumber] = useState('+251900000001');
-  const [password, setPassword] = useState('admin123');
+export default function Login({ onLogin, onOpenLookup }) {
+  const [identifier, setIdentifier] = useState('+251900000001');
+  const [password, setPassword] = useState('admin1234');
   const [showPassword, setShowPassword] = useState(false);
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
 
-  const fillDemo = (phone, pass) => {
-    setPhoneNumber(phone);
+  const fillDemo = (id, pass) => {
+    setIdentifier(id);
     setPassword(pass);
     setError('');
   };
@@ -19,75 +23,141 @@ export default function Login({ onLogin }) {
     setError('');
     setLoading(true);
     try {
-      const res = await api.post('/auth/login', { phoneNumber, password });
-      localStorage.setItem('token', res.data.token);
-      localStorage.setItem('user', JSON.stringify(res.data.user));
-      onLogin(res.data.user);
+      const cleanId = identifier.trim();
+      const isEmail = cleanId.includes('@');
+      const authRes = isEmail
+        ? await authClient.signIn.email({ email: cleanId, password })
+        : await authClient.signIn.username({ username: cleanId.toLowerCase(), password });
+
+      if (authRes?.error) {
+        setError(authRes.error.message || 'Invalid phone number/email or password.');
+        return;
+      }
+
+      const meRes = await api.get('/me');
+      onLogin(meRes.data);
     } catch (err) {
-      setError(err.response?.data?.message || 'Login failed');
+      setError(toUserMessage(err, 'Sign in failed. Please check your credentials.'));
     } finally {
       setLoading(false);
     }
   };
 
   return (
-    <div className="login-wrap">
-      <div className="card">
-        <h2 style={{ marginTop: 0 }}>Staff Portal Sign In</h2>
-        <p style={{ color: 'var(--muted)', fontSize: '0.9rem' }}>
-          Sign in as Admin, Department Lead, or Gatekeeper.
-        </p>
+    <div className="min-h-[100dvh] flex items-center justify-center px-4 py-10 bg-base-200">
+      <div className="w-full max-w-md space-y-4">
+        <div className="card bg-base-100 border border-base-300 shadow-sm">
+          <div className="card-body p-6 sm:p-8 gap-4">
+            <div className="flex items-center gap-3">
+              <div className="w-11 h-11 rounded-xl bg-primary text-primary-content flex items-center justify-center shrink-0">
+                <ShieldCheck className="w-6 h-6" aria-hidden="true" />
+              </div>
+              <div>
+                <h1 className="text-xl font-bold tracking-tight">GBI Visitor Access</h1>
+                <p className="text-xs text-base-content/70">
+                  Staff portal for Department Leads, Gatekeepers &amp; Security
+                </p>
+              </div>
+            </div>
 
-        {error && <div className="error-msg">{error}</div>}
+            {error && (
+              <div role="alert" className="alert alert-error py-2.5 text-sm">
+                <span>{error}</span>
+              </div>
+            )}
 
-        <form onSubmit={handleSubmit}>
-          <label>Phone Number</label>
-          <input
-            type="text"
-            value={phoneNumber}
-            onChange={(e) => setPhoneNumber(e.target.value)}
-            placeholder="+2519..."
-            required
-          />
+            <form onSubmit={handleSubmit} className="space-y-3">
+              <label className="form-control w-full">
+                <span className="label-text font-semibold text-sm mb-1">
+                  Phone Number or Email
+                </span>
+                <div className="input input-bordered flex items-center gap-2 w-full">
+                  <Phone className="w-4 h-4 text-base-content/50 shrink-0" aria-hidden="true" />
+                  <input
+                    type="text"
+                    className="grow bg-transparent outline-none"
+                    value={identifier}
+                    onChange={(e) => setIdentifier(e.target.value)}
+                    placeholder="+2519... or email@gbi.local"
+                    autoComplete="username"
+                    required
+                  />
+                </div>
+              </label>
 
-          <label>Password</label>
-          <div style={{ display: 'flex', gap: '0.45rem', alignItems: 'center' }}>
-            <input
-              type={showPassword ? 'text' : 'password'}
-              value={password}
-              onChange={(e) => setPassword(e.target.value)}
-              required
-            />
-            <button
-              type="button"
-              className="secondary"
-              onClick={() => setShowPassword((prev) => !prev)}
-              style={{ whiteSpace: 'nowrap', padding: '0.55rem 0.8rem' }}
-            >
-              {showPassword ? 'Hide' : 'Show'}
-            </button>
+              <label className="form-control w-full">
+                <span className="label-text font-semibold text-sm mb-1">Password</span>
+                <div className="input input-bordered flex items-center gap-2 w-full pr-1">
+                  <Lock className="w-4 h-4 text-base-content/50 shrink-0" aria-hidden="true" />
+                  <input
+                    type={showPassword ? 'text' : 'password'}
+                    className="grow bg-transparent outline-none"
+                    value={password}
+                    onChange={(e) => setPassword(e.target.value)}
+                    autoComplete="current-password"
+                    required
+                  />
+                  <button
+                    type="button"
+                    aria-label={showPassword ? 'Hide password' : 'Show password'}
+                    className="btn btn-ghost btn-xs btn-square"
+                    onClick={() => setShowPassword((prev) => !prev)}
+                  >
+                    {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                  </button>
+                </div>
+              </label>
+
+              <Button type="submit" variant="primary" loading={loading} className="w-full mt-2">
+                {loading ? 'Signing in…' : 'Sign In'}
+              </Button>
+            </form>
+
+            <div className="pt-3 border-t border-base-300 space-y-2">
+              <div className="text-xs font-medium text-base-content/60">Quick Seed Accounts</div>
+              <div className="grid grid-cols-2 gap-2">
+                <button
+                  type="button"
+                  className="btn btn-xs btn-outline"
+                  onClick={() => fillDemo('+251900000001', 'admin1234')}
+                >
+                  Admin
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-xs btn-outline"
+                  onClick={() => fillDemo('+251900000002', 'lead1234')}
+                >
+                  Dept Lead (ENG)
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-xs btn-outline"
+                  onClick={() => fillDemo('+251900000003', 'gate1234')}
+                >
+                  Gatekeeper
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-xs btn-outline"
+                  onClick={() => fillDemo('+251900000004', 'sec12345')}
+                >
+                  Door Security
+                </button>
+              </div>
+            </div>
           </div>
+        </div>
 
-          <button type="submit" style={{ width: '100%', marginTop: '1rem' }} disabled={loading}>
-            {loading ? 'Signing in...' : 'Sign In'}
+        <div className="text-center">
+          <button
+            type="button"
+            className="btn btn-ghost btn-sm gap-1.5"
+            onClick={onOpenLookup}
+          >
+            <Search className="w-4 h-4" aria-hidden="true" />
+            <span>Visitor? Check Your Pass Code Status</span>
           </button>
-        </form>
-
-        <div style={{ marginTop: '1.1rem', paddingTop: '0.85rem', borderTop: '1px solid var(--border)' }}>
-          <div style={{ fontSize: '0.8rem', color: 'var(--muted)', marginBottom: '0.45rem' }}>
-            Quick Seed Accounts:
-          </div>
-          <div style={{ display: 'flex', gap: '0.4rem', flexWrap: 'wrap' }}>
-            <button type="button" className="secondary" onClick={() => fillDemo('+251900000001', 'admin123')}>
-              Admin
-            </button>
-            <button type="button" className="secondary" onClick={() => fillDemo('+251900000002', 'lead123')}>
-              Dept Lead
-            </button>
-            <button type="button" className="secondary" onClick={() => fillDemo('+251900000003', 'gate123')}>
-              Gatekeeper
-            </button>
-          </div>
         </div>
       </div>
     </div>

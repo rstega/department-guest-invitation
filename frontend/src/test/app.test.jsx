@@ -1,0 +1,147 @@
+import { describe, it, expect, vi } from 'vitest';
+import { render, screen } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import Button from '../components/Button';
+import ErrorBoundary from '../components/ErrorBoundary';
+import VisitorClearanceCard from '../components/VisitorClearanceCard';
+import Login from '../pages/Login';
+import { parseFaydaQr } from '../lib/fayda';
+import { parseMrz } from '../lib/mrz';
+
+const SAMPLE_FAYDA =
+  'UklGRh4AAABXRUJQVlA4TBEAAAAvAAAAAAfQ__73v_-BiOh_AAA:DLT:Selamawit Tadesse:V:1:G:F:A:FIN445566:D:1994/08/21:SIGN:jwt';
+
+describe('Frontend parsers: Fayda QR & Passport MRZ', () => {
+  it('extracts photo data URL and identity fields from Fayda QR', () => {
+    const res = parseFaydaQr(SAMPLE_FAYDA);
+    expect(res?.name).toBe('Selamawit Tadesse');
+    expect(res?.fin).toBe('FIN445566');
+    expect(res?.sex).toBe('F');
+    expect(res?.dateOfBirth).toBe('1994-08-21');
+    expect(res?.photoDataUrl).toMatch(/^data:image\/webp;base64,/);
+  });
+
+  it('parses TD3 passport MRZ', () => {
+    const mrz = [
+      'P<ETHTADESSE<<SELEMAWIT<<<<<<<<<<<<<<<<<<<<<',
+      'EP76543210ETH9408211F3101015<<<<<<<<<<<<<<02',
+    ].join('\n');
+    const res = parseMrz(mrz);
+    expect(res?.documentType).toBe('passport');
+    expect(res?.documentNumber).toBe('EP7654321');
+    expect(res?.nationality).toBe('ETH');
+  });
+});
+
+describe('UI primitives: Button & ErrorBoundary', () => {
+  it('locks Button during loading and blocks click', async () => {
+    const user = userEvent.setup();
+    const onClick = vi.fn();
+    render(
+      <Button loading onClick={onClick}>
+        Save
+      </Button>
+    );
+    const btn = screen.getByRole('button', { name: /save/i });
+    expect(btn).toBeDisabled();
+    expect(btn).toHaveAttribute('aria-busy', 'true');
+    await user.click(btn);
+    expect(onClick).not.toHaveBeenCalled();
+  });
+
+  it('catches child errors in ErrorBoundary and recovers on Retry', async () => {
+    const user = userEvent.setup();
+    const spy = vi.spyOn(console, 'error').mockImplementation(() => {});
+    let shouldThrow = true;
+    function Buggy() {
+      if (shouldThrow) throw new Error('Boom');
+      return <div>Recovered view</div>;
+    }
+
+    render(
+      <ErrorBoundary title="Test section error">
+        <Buggy />
+      </ErrorBoundary>
+    );
+
+    expect(screen.getByRole('alert')).toHaveTextContent('Test section error');
+    shouldThrow = false;
+    await user.click(screen.getByRole('button', { name: /retry/i }));
+    expect(screen.getByText('Recovered view')).toBeInTheDocument();
+    spy.mockRestore();
+  });
+});
+
+describe('VisitorClearanceCard (photo + status, no name tag)', () => {
+  it('shows photo, details, target department, and ALLOWED IN for approved visitor', async () => {
+    const user = userEvent.setup();
+    const onCheckIn = vi.fn();
+    const verdict = {
+      clearance: 'WELCOME',
+      welcome: true,
+      headline: 'WELCOME TO PREMISE — CLEARED FOR ENTRY',
+      detail: 'Authorized to proceed to Engineering.',
+      guest: {
+        _id: 'g1',
+        fullName: 'Selamawit Tadesse',
+        idType: 'fayda',
+        idNumber: 'FIN445566',
+        dateOfBirth: '1994-08-21',
+        sex: 'F',
+        nationality: 'ETH',
+        passToken: 'PASS-1A2B3C',
+        photoDataUrl: 'data:image/webp;base64,UklGRh4AAABXRUJQVlA4TBEAAAAvAAAAAAfQ//73v/+BiOh/AAA=',
+      },
+      invitation: {
+        purpose: 'System Audit',
+        scheduledDate: '2026-12-23T12:00:00Z',
+        createdByName: 'Eng Lead',
+        departmentId: { name: 'Engineering', code: 'ENG', building: 'Block A', floor: '2nd Floor' },
+      },
+    };
+
+    render(<VisitorClearanceCard verdict={verdict} canCheckIn onCheckIn={onCheckIn} />);
+
+    expect(screen.getByText(/WELCOME TO PREMISE/i)).toBeInTheDocument();
+    expect(screen.getByText('ALLOWED IN')).toBeInTheDocument();
+    expect(screen.getByAltText(/Selamawit Tadesse/i)).toBeInTheDocument();
+    expect(screen.getByText(/FIN445566/)).toBeInTheDocument();
+    expect(screen.getByText(/Engineering \(ENG\)/)).toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: /confirm check-in/i }));
+    expect(onCheckIn).toHaveBeenCalledTimes(1);
+  });
+
+  it('shows NOT WELCOME — ENTRY DENIED for rejected visitor', () => {
+    const verdict = {
+      clearance: 'DENIED',
+      welcome: false,
+      headline: 'NOT WELCOME — ENTRY DENIED',
+      detail: 'Rejected at gate review.',
+      guest: { fullName: 'Blocked Visitor', idType: 'passport', idNumber: 'EP0001' },
+      invitation: {
+        purpose: 'Unverified visit',
+        departmentId: { name: 'HR', code: 'HR' },
+      },
+    };
+    render(<VisitorClearanceCard verdict={verdict} />);
+    expect(screen.getByText(/NOT WELCOME — ENTRY DENIED/i)).toBeInTheDocument();
+    expect(screen.getByText('HOLD / DO NOT ADMIT')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /confirm check-in/i })).not.toBeInTheDocument();
+  });
+});
+
+describe('Login page', () => {
+  it('toggles password visibility and triggers lookup callback', async () => {
+    const user = userEvent.setup();
+    const onOpenLookup = vi.fn();
+    render(<Login onLogin={vi.fn()} onOpenLookup={onOpenLookup} />);
+
+    const toggle = screen.getByRole('button', { name: /show password/i });
+    await user.click(toggle);
+    expect(screen.getByRole('button', { name: /hide password/i })).toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: /visitor\? check your pass code status/i }));
+    expect(onOpenLookup).toHaveBeenCalledTimes(1);
+  });
+});

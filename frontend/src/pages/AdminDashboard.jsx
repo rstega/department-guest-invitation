@@ -1,47 +1,142 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
+import {
+  Bot,
+  Building2,
+  CheckCircle2,
+  Eye,
+  EyeOff,
+  KeyRound,
+  Pencil,
+  Send,
+  Shield,
+  Trash2,
+  Users,
+} from 'lucide-react';
 import api from '../services/api';
+import { toUserMessage } from '../lib/errors';
+import Button from '../components/Button';
 
 export default function AdminDashboard() {
+  const [section, setSection] = useState('departments');
   const [departments, setDepartments] = useState([]);
   const [users, setUsers] = useState([]);
+  const [roles, setRoles] = useState([]);
+  const [catalog, setCatalog] = useState({});
+  const [botConfig, setBotConfig] = useState(null);
+  const [botLogs, setBotLogs] = useState([]);
 
-  // Create / Edit Department form
+  // Department form
   const [editingDeptId, setEditingDeptId] = useState(null);
   const [deptName, setDeptName] = useState('');
   const [deptCode, setDeptCode] = useState('');
   const [building, setBuilding] = useState('');
   const [floor, setFloor] = useState('');
+  const [botChatId, setBotChatId] = useState('');
 
-  // Create / Edit Staff User form
+  // Staff User form
   const [editingUserId, setEditingUserId] = useState(null);
   const [fullName, setFullName] = useState('');
   const [phoneNumber, setPhoneNumber] = useState('');
-  const [password, setPassword] = useState('Pass1234!');
+  const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('Staff1234!');
   const [showPassword, setShowPassword] = useState(false);
   const [role, setRole] = useState('department_lead');
   const [departmentId, setDepartmentId] = useState('');
 
+  // RBAC Role builder form
+  const [editingRoleSlug, setEditingRoleSlug] = useState(null);
+  const [roleSlug, setRoleSlug] = useState('');
+  const [roleName, setRoleName] = useState('');
+  const [roleDesc, setRoleDesc] = useState('');
+  const [rolePerms, setRolePerms] = useState({});
+
+  // Bot form
+  const [telegramEnabled, setTelegramEnabled] = useState(false);
+  const [telegramBotToken, setTelegramBotToken] = useState('');
+  const [telegramDefaultChatId, setTelegramDefaultChatId] = useState('');
+  const [webhookEnabled, setWebhookEnabled] = useState(false);
+  const [webhookUrl, setWebhookUrl] = useState('');
+  const [webhookSecret, setWebhookSecret] = useState('');
+  const [notifyOnArrival, setNotifyOnArrival] = useState(true);
+  const [notifyOnDoorRequest, setNotifyOnDoorRequest] = useState(true);
+  const [notifyOnInvitationCreated, setNotifyOnInvitationCreated] = useState(false);
+  const [notifyOnDecision, setNotifyOnDecision] = useState(true);
+  const [testDeptId, setTestDeptId] = useState('');
+
   const [message, setMessage] = useState('');
   const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
 
-  const loadData = async () => {
+  const loadAll = useCallback(async () => {
     try {
-      const [deptRes, userRes] = await Promise.all([
+      const [deptRes, userRes, roleRes, botRes] = await Promise.all([
         api.get('/admin/departments'),
         api.get('/admin/users'),
+        api.get('/admin/roles'),
+        api.get('/admin/bot'),
       ]);
-      setDepartments(deptRes.data);
-      setUsers(userRes.data);
-      if (deptRes.data.length > 0 && !departmentId) {
-        setDepartmentId(deptRes.data[0]._id);
+      const depts = deptRes.data || [];
+      setDepartments(depts);
+      setUsers(userRes.data || []);
+      setRoles(roleRes.data?.roles || []);
+      setCatalog(roleRes.data?.catalog || {});
+      if (depts.length > 0 && !departmentId) setDepartmentId(depts[0]._id);
+
+      const cfg = botRes.data?.config;
+      setBotConfig(cfg);
+      setBotLogs(botRes.data?.logs || []);
+      if (cfg) {
+        setTelegramEnabled(Boolean(cfg.telegramEnabled));
+        setTelegramDefaultChatId(cfg.telegramDefaultChatId || '');
+        setWebhookEnabled(Boolean(cfg.webhookEnabled));
+        setWebhookUrl(cfg.webhookUrl || '');
+        setNotifyOnArrival(Boolean(cfg.notifyOnArrival));
+        setNotifyOnDoorRequest(Boolean(cfg.notifyOnDoorRequest));
+        setNotifyOnInvitationCreated(Boolean(cfg.notifyOnInvitationCreated));
+        setNotifyOnDecision(Boolean(cfg.notifyOnDecision));
       }
     } catch (err) {
-      setError(err.response?.data?.message || 'Could not load admin data');
+      setError(toUserMessage(err, 'Could not load admin configuration.'));
     }
-  };
+  }, [departmentId]);
 
   useEffect(() => {
-    loadData();
+    let active = true;
+    Promise.all([
+      api.get('/admin/departments'),
+      api.get('/admin/users'),
+      api.get('/admin/roles'),
+      api.get('/admin/bot'),
+    ])
+      .then(([deptRes, userRes, roleRes, botRes]) => {
+        if (!active) return;
+        const depts = deptRes.data || [];
+        setDepartments(depts);
+        setUsers(userRes.data || []);
+        setRoles(roleRes.data?.roles || []);
+        setCatalog(roleRes.data?.catalog || {});
+        if (depts.length > 0) setDepartmentId((prev) => prev || depts[0]._id);
+
+        const cfg = botRes.data?.config;
+        setBotConfig(cfg);
+        setBotLogs(botRes.data?.logs || []);
+        if (cfg) {
+          setTelegramEnabled(Boolean(cfg.telegramEnabled));
+          setTelegramDefaultChatId(cfg.telegramDefaultChatId || '');
+          setWebhookEnabled(Boolean(cfg.webhookEnabled));
+          setWebhookUrl(cfg.webhookUrl || '');
+          setNotifyOnArrival(Boolean(cfg.notifyOnArrival));
+          setNotifyOnDoorRequest(Boolean(cfg.notifyOnDoorRequest));
+          setNotifyOnInvitationCreated(Boolean(cfg.notifyOnInvitationCreated));
+          setNotifyOnDecision(Boolean(cfg.notifyOnDecision));
+        }
+      })
+      .catch((err) => {
+        if (active) setError(toUserMessage(err, 'Could not load admin configuration.'));
+      });
+    return () => {
+      active = false;
+    };
   }, []);
 
   const resetDeptForm = () => {
@@ -50,306 +145,929 @@ export default function AdminDashboard() {
     setDeptCode('');
     setBuilding('');
     setFloor('');
-  };
-
-  const startEditDept = (d) => {
-    setMessage('');
-    setError('');
-    setEditingDeptId(d._id);
-    setDeptName(d.name || '');
-    setDeptCode(d.code || '');
-    setBuilding(d.building || '');
-    setFloor(d.floor || '');
-  };
-
-  const resetUserForm = () => {
-    setEditingUserId(null);
-    setFullName('');
-    setPhoneNumber('');
-    setPassword('Pass1234!');
-    setShowPassword(false);
-    setRole('department_lead');
-    setDepartmentId(departments[0]?._id || '');
-  };
-
-  const startEditUser = (u) => {
-    setMessage('');
-    setError('');
-    setEditingUserId(u._id);
-    setFullName(u.fullName || '');
-    setPhoneNumber(u.phoneNumber || '');
-    setPassword('');
-    setShowPassword(false);
-    setRole(u.role || 'department_lead');
-    setDepartmentId(u.departmentId?._id || u.departmentId || departments[0]?._id || '');
+    setBotChatId('');
   };
 
   const handleSaveDepartment = async (e) => {
     e.preventDefault();
     setMessage('');
     setError('');
+    setBusy(true);
     try {
-      const payload = {
-        name: deptName,
-        code: deptCode,
-        building,
-        floor,
-      };
-
+      const payload = { name: deptName, code: deptCode, building, floor, botChatId };
       if (editingDeptId) {
         const res = await api.put(`/admin/departments/${editingDeptId}`, payload);
         setMessage(`Department updated: ${res.data.name} (${res.data.code})`);
       } else {
         const res = await api.post('/admin/departments', payload);
         setMessage(`Department created: ${res.data.name} (${res.data.code})`);
-        setDepartmentId(res.data._id);
       }
       resetDeptForm();
-      loadData();
+      await loadAll();
     } catch (err) {
-      setError(err.response?.data?.message || 'Failed to save department');
+      setError(toUserMessage(err, 'Failed to save department.'));
+    } finally {
+      setBusy(false);
     }
   };
 
   const handleDeleteDepartment = async (d) => {
-    const confirmed = window.confirm(`Delete department "${d.name} (${d.code})"?`);
-    if (!confirmed) return;
-
+    if (!window.confirm(`Delete department "${d.name} (${d.code})"?`)) return;
     setMessage('');
     setError('');
     try {
       const res = await api.delete(`/admin/departments/${d._id}`);
       if (editingDeptId === d._id) resetDeptForm();
-      setMessage(res.data.message || 'Department deleted');
-      loadData();
+      setMessage(res.data.message);
+      await loadAll();
     } catch (err) {
-      setError(err.response?.data?.message || 'Failed to delete department');
+      setError(toUserMessage(err, 'Failed to delete department.'));
     }
+  };
+
+  const resetUserForm = () => {
+    setEditingUserId(null);
+    setFullName('');
+    setPhoneNumber('');
+    setEmail('');
+    setPassword('Staff1234!');
+    setShowPassword(false);
+    setRole('department_lead');
+    setDepartmentId(departments[0]?._id || '');
   };
 
   const handleSaveUser = async (e) => {
     e.preventDefault();
     setMessage('');
     setError('');
+    setBusy(true);
     try {
       const payload = {
         fullName,
         phoneNumber,
+        email,
         password,
         role,
-        departmentId: role === 'department_lead' ? departmentId : null,
+        departmentId: role === 'department_lead' ? departmentId : departmentId || null,
       };
-
       if (editingUserId) {
         const res = await api.put(`/admin/users/${editingUserId}`, payload);
-        setMessage(`Updated account: ${res.data.fullName}`);
+        setMessage(`Updated staff account: ${res.data.fullName}`);
       } else {
         const res = await api.post('/admin/users', payload);
-        setMessage(`Created ${res.data.role.replace('_', ' ')}: ${res.data.fullName}`);
+        setMessage(`Created staff account: ${res.data.fullName} (${res.data.roleName})`);
       }
       resetUserForm();
-      loadData();
+      await loadAll();
     } catch (err) {
-      setError(err.response?.data?.message || 'Failed to save user');
+      setError(toUserMessage(err, 'Failed to save staff account.'));
+    } finally {
+      setBusy(false);
     }
   };
 
   const handleDeleteUser = async (u) => {
-    const confirmed = window.confirm(`Delete account for ${u.fullName} (${u.phoneNumber})?`);
-    if (!confirmed) return;
-
+    if (!window.confirm(`Delete staff account for ${u.fullName} (${u.phoneNumber})?`)) return;
     setMessage('');
     setError('');
     try {
       const res = await api.delete(`/admin/users/${u._id}`);
       if (editingUserId === u._id) resetUserForm();
-      setMessage(res.data.message || 'Account deleted');
-      loadData();
+      setMessage(res.data.message);
+      await loadAll();
     } catch (err) {
-      setError(err.response?.data?.message || 'Failed to delete user');
+      setError(toUserMessage(err, 'Failed to delete staff account.'));
+    }
+  };
+
+  const togglePermission = (resource, action) => {
+    setRolePerms((prev) => {
+      const current = prev[resource] || [];
+      const next = current.includes(action)
+        ? current.filter((a) => a !== action)
+        : [...current, action];
+      const copy = { ...prev };
+      if (next.length > 0) copy[resource] = next;
+      else delete copy[resource];
+      return copy;
+    });
+  };
+
+  const applyRolePreset = (preset) => {
+    if (preset === 'security') {
+      setRolePerms({
+        department: ['read'],
+        invitation: ['read_all'],
+        gate: ['verify', 'checkin', 'request_entry'],
+        history: ['read_all'],
+      });
+    } else if (preset === 'dept') {
+      setRolePerms({
+        department: ['read'],
+        invitation: ['create', 'read_own', 'update_own', 'approve', 'reject'],
+        history: ['read_own'],
+      });
+    } else if (preset === 'auditor') {
+      setRolePerms({
+        department: ['read'],
+        history: ['read_all'],
+      });
+    } else {
+      setRolePerms({});
+    }
+  };
+
+  const resetRoleForm = () => {
+    setEditingRoleSlug(null);
+    setRoleSlug('');
+    setRoleName('');
+    setRoleDesc('');
+    setRolePerms({});
+  };
+
+  const startEditRole = (r) => {
+    setEditingRoleSlug(r.slug);
+    setRoleSlug(r.slug);
+    setRoleName(r.name);
+    setRoleDesc(r.description || '');
+    setRolePerms(r.permissions || {});
+  };
+
+  const handleSaveRole = async (e) => {
+    e.preventDefault();
+    setMessage('');
+    setError('');
+    setBusy(true);
+    try {
+      if (editingRoleSlug) {
+        const res = await api.put(`/admin/roles/${editingRoleSlug}`, {
+          name: roleName,
+          description: roleDesc,
+          permissions: rolePerms,
+        });
+        setMessage(`Updated RBAC role: ${res.data.name}`);
+      } else {
+        const res = await api.post('/admin/roles', {
+          slug: roleSlug,
+          name: roleName,
+          description: roleDesc,
+          permissions: rolePerms,
+        });
+        setMessage(`Created custom RBAC role: ${res.data.name} (${res.data.slug})`);
+      }
+      resetRoleForm();
+      await loadAll();
+    } catch (err) {
+      setError(toUserMessage(err, 'Failed to save RBAC role.'));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleDeleteRole = async (r) => {
+    if (!window.confirm(`Delete custom role "${r.name}"?`)) return;
+    setMessage('');
+    setError('');
+    try {
+      const res = await api.delete(`/admin/roles/${r.slug}`);
+      if (editingRoleSlug === r.slug) resetRoleForm();
+      setMessage(res.data.message);
+      await loadAll();
+    } catch (err) {
+      setError(toUserMessage(err, 'Failed to delete role.'));
+    }
+  };
+
+  const handleSaveBot = async (e) => {
+    e.preventDefault();
+    setMessage('');
+    setError('');
+    setBusy(true);
+    try {
+      await api.put('/admin/bot', {
+        telegramEnabled,
+        telegramBotToken: telegramBotToken.trim() || undefined,
+        telegramDefaultChatId,
+        webhookEnabled,
+        webhookUrl,
+        webhookSecret: webhookSecret.trim() || undefined,
+        notifyOnArrival,
+        notifyOnDoorRequest,
+        notifyOnInvitationCreated,
+        notifyOnDecision,
+      });
+      setTelegramBotToken('');
+      setWebhookSecret('');
+      setMessage('Bot integration settings saved securely.');
+      await loadAll();
+    } catch (err) {
+      setError(toUserMessage(err, 'Failed to save bot configuration.'));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleTestBot = async () => {
+    setMessage('');
+    setError('');
+    setBusy(true);
+    try {
+      const res = await api.post('/admin/bot/test', { departmentId: testDeptId || undefined });
+      if (res.data?.sent) {
+        setMessage('Test notification delivered to configured bot channel(s).');
+      } else {
+        setError('Bot is not enabled or missing token/chat ID / webhook URL. Check delivery logs below.');
+      }
+      await loadAll();
+    } catch (err) {
+      setError(toUserMessage(err, 'Bot test failed.'));
+    } finally {
+      setBusy(false);
     }
   };
 
   return (
-    <div>
-      {message && <div className="success-msg">{message}</div>}
-      {error && <div className="error-msg">{error}</div>}
+    <div className="space-y-5">
+      <div role="tablist" className="tabs tabs-boxed bg-base-100 border border-base-300 p-1.5 flex-wrap">
+        <button
+          type="button"
+          role="tab"
+          className={`tab gap-1.5 ${section === 'departments' ? 'tab-active' : ''}`}
+          onClick={() => setSection('departments')}
+        >
+          <Building2 className="w-4 h-4" aria-hidden="true" />
+          <span>Departments ({departments.length})</span>
+        </button>
+        <button
+          type="button"
+          role="tab"
+          className={`tab gap-1.5 ${section === 'users' ? 'tab-active' : ''}`}
+          onClick={() => setSection('users')}
+        >
+          <Users className="w-4 h-4" aria-hidden="true" />
+          <span>Staff Accounts ({users.length})</span>
+        </button>
+        <button
+          type="button"
+          role="tab"
+          className={`tab gap-1.5 ${section === 'roles' ? 'tab-active' : ''}`}
+          onClick={() => setSection('roles')}
+        >
+          <KeyRound className="w-4 h-4" aria-hidden="true" />
+          <span>Roles &amp; RBAC ({roles.length})</span>
+        </button>
+        <button
+          type="button"
+          role="tab"
+          className={`tab gap-1.5 ${section === 'bot' ? 'tab-active' : ''}`}
+          onClick={() => setSection('bot')}
+        >
+          <Bot className="w-4 h-4" aria-hidden="true" />
+          <span>Bot Integration</span>
+        </button>
+      </div>
 
-      <div className="grid-2">
-        <div className="card">
-          <h2 style={{ marginTop: 0 }}>
-            {editingDeptId ? '1. Edit Company Department' : '1. Create Company Department'}
-          </h2>
-          <form onSubmit={handleSaveDepartment}>
-            <label>Department Name</label>
-            <input
-              value={deptName}
-              onChange={(e) => setDeptName(e.target.value)}
-              placeholder="e.g. Armament Engineering"
-              required
-            />
+      {message && (
+        <div role="status" className="alert alert-success text-sm">
+          <CheckCircle2 className="w-4 h-4 shrink-0" />
+          <span>{message}</span>
+        </div>
+      )}
+      {error && (
+        <div role="alert" className="alert alert-error text-sm">
+          <span>{error}</span>
+        </div>
+      )}
 
-            <label>Short Code</label>
-            <input
-              value={deptCode}
-              onChange={(e) => setDeptCode(e.target.value)}
-              placeholder="e.g. ARM"
-              required
-            />
-
-            <div className="grid-2" style={{ gap: '0.75rem' }}>
-              <div>
-                <label>Building (Optional)</label>
+      {/* SECTION 1: DEPARTMENTS */}
+      {section === 'departments' && (
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+          <form
+            onSubmit={handleSaveDepartment}
+            className="card bg-base-100 border border-base-300 shadow-sm lg:col-span-5"
+          >
+            <div className="card-body p-5 gap-3">
+              <h2 className="text-lg font-bold">
+                {editingDeptId ? 'Edit Department' : 'Create Department'}
+              </h2>
+              <input
+                className="input input-bordered w-full"
+                placeholder="Department Name *"
+                value={deptName}
+                onChange={(e) => setDeptName(e.target.value)}
+                required
+              />
+              <input
+                className="input input-bordered w-full font-mono uppercase"
+                placeholder="Short Code (e.g. ENG) *"
+                value={deptCode}
+                onChange={(e) => setDeptCode(e.target.value)}
+                required
+              />
+              <div className="grid grid-cols-2 gap-2">
                 <input
+                  className="input input-bordered w-full"
+                  placeholder="Building"
                   value={building}
                   onChange={(e) => setBuilding(e.target.value)}
-                  placeholder="e.g. Block A"
                 />
-              </div>
-              <div>
-                <label>Floor (Optional)</label>
                 <input
+                  className="input input-bordered w-full"
+                  placeholder="Floor"
                   value={floor}
                   onChange={(e) => setFloor(e.target.value)}
-                  placeholder="e.g. 2nd Floor"
                 />
               </div>
-            </div>
-
-            <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap', marginTop: '0.9rem' }}>
-              <button type="submit">
-                {editingDeptId ? 'Save Department' : 'Add Department'}
-              </button>
-              {editingDeptId && (
-                <button type="button" className="secondary" onClick={resetDeptForm}>
-                  Cancel Edit
-                </button>
-              )}
+              <input
+                className="input input-bordered w-full font-mono text-sm"
+                placeholder="Department Telegram Bot Chat ID (optional)"
+                value={botChatId}
+                onChange={(e) => setBotChatId(e.target.value)}
+              />
+              <div className="flex gap-2 justify-end pt-1">
+                {editingDeptId && (
+                  <Button variant="ghost" onClick={resetDeptForm}>
+                    Cancel
+                  </Button>
+                )}
+                <Button type="submit" loading={busy}>
+                  {editingDeptId ? 'Save Department' : 'Add Department'}
+                </Button>
+              </div>
             </div>
           </form>
 
-          <h3 style={{ marginTop: '1.4rem' }}>Departments ({departments.length})</h3>
-          {departments.map((d) => (
-            <div key={d._id} className="guest-row">
-              <div>
-                <strong>{d.name}</strong> <span className="token-badge">{d.code}</span>
-                <div style={{ fontSize: '0.8rem', color: 'var(--muted)' }}>
-                  {[d.building, d.floor].filter(Boolean).join(' • ') || 'No building/floor set'}
-                </div>
-              </div>
-              <div style={{ display: 'flex', gap: '0.4rem' }}>
-                <button type="button" className="secondary" onClick={() => startEditDept(d)}>
-                  Edit
-                </button>
-                <button type="button" className="danger" onClick={() => handleDeleteDepartment(d)}>
-                  Delete
-                </button>
+          <div className="card bg-base-100 border border-base-300 shadow-sm lg:col-span-7">
+            <div className="card-body p-5 gap-3">
+              <h2 className="text-lg font-bold">Departments ({departments.length})</h2>
+              <div className="space-y-2">
+                {departments.map((d) => (
+                  <div
+                    key={d._id}
+                    className="flex items-center justify-between gap-3 flex-wrap rounded-xl bg-base-200/60 border border-base-300 px-3.5 py-2.5"
+                  >
+                    <div>
+                      <div className="flex items-center gap-2">
+                        <span className="font-bold">{d.name}</span>
+                        <span className="badge badge-primary badge-soft font-mono font-bold">
+                          {d.code}
+                        </span>
+                      </div>
+                      <div className="text-xs text-base-content/70">
+                        {[d.building, d.floor].filter(Boolean).join(' • ') || 'No location set'}
+                        {d.botChatId ? ` • Bot Chat: ${d.botChatId}` : ''}
+                      </div>
+                    </div>
+                    <div className="flex gap-1.5">
+                      <button
+                        type="button"
+                        className="btn btn-xs btn-ghost gap-1"
+                        onClick={() => {
+                          setEditingDeptId(d._id);
+                          setDeptName(d.name || '');
+                          setDeptCode(d.code || '');
+                          setBuilding(d.building || '');
+                          setFloor(d.floor || '');
+                          setBotChatId(d.botChatId || '');
+                        }}
+                      >
+                        <Pencil className="w-3.5 h-3.5" />
+                        Edit
+                      </button>
+                      <button
+                        type="button"
+                        className="btn btn-xs btn-ghost text-error gap-1"
+                        onClick={() => handleDeleteDepartment(d)}
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                        Delete
+                      </button>
+                    </div>
+                  </div>
+                ))}
               </div>
             </div>
-          ))}
+          </div>
         </div>
+      )}
 
-        <div className="card">
-          <h2 style={{ marginTop: 0 }}>
-            {editingUserId ? '2. Edit Staff Account' : '2. Create Department Lead / Gatekeeper'}
-          </h2>
-          <form onSubmit={handleSaveUser}>
-            <label>Full Name</label>
-            <input
-              value={fullName}
-              onChange={(e) => setFullName(e.target.value)}
-              placeholder="e.g. Armament Head"
-              required
-            />
-
-            <label>Phone Number (Login)</label>
-            <input
-              value={phoneNumber}
-              onChange={(e) => setPhoneNumber(e.target.value)}
-              placeholder="+251911..."
-              required
-            />
-
-            <label>
-              {editingUserId ? 'New Password (leave blank to keep current)' : 'Password'}
-            </label>
-            <div style={{ display: 'flex', gap: '0.45rem', alignItems: 'center' }}>
+      {/* SECTION 2: STAFF USERS */}
+      {section === 'users' && (
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+          <form
+            onSubmit={handleSaveUser}
+            className="card bg-base-100 border border-base-300 shadow-sm lg:col-span-5"
+          >
+            <div className="card-body p-5 gap-3">
+              <h2 className="text-lg font-bold">
+                {editingUserId ? 'Edit Staff Account' : 'Create Staff Account'}
+              </h2>
               <input
-                type={showPassword ? 'text' : 'password'}
-                value={password}
-                onChange={(e) => setPassword(e.target.value)}
-                placeholder={editingUserId ? 'Leave blank to keep existing password' : 'Enter password'}
-                required={!editingUserId}
+                className="input input-bordered w-full"
+                placeholder="Full Name *"
+                value={fullName}
+                onChange={(e) => setFullName(e.target.value)}
+                required
               />
-              <button
-                type="button"
-                className="secondary"
-                onClick={() => setShowPassword((prev) => !prev)}
-                style={{ whiteSpace: 'nowrap', padding: '0.55rem 0.8rem' }}
-              >
-                {showPassword ? 'Hide' : 'Show'}
-              </button>
-            </div>
+              <input
+                className="input input-bordered w-full"
+                placeholder="Phone Number (Login) *"
+                value={phoneNumber}
+                onChange={(e) => setPhoneNumber(e.target.value)}
+                required
+              />
+              <input
+                type="email"
+                className="input input-bordered w-full"
+                placeholder="Email (optional)"
+                value={email}
+                onChange={(e) => setEmail(e.target.value)}
+              />
+              <div className="input input-bordered flex items-center gap-2 w-full pr-1">
+                <input
+                  type={showPassword ? 'text' : 'password'}
+                  className="grow bg-transparent outline-none"
+                  placeholder={editingUserId ? 'New Password (blank = keep)' : 'Password (min 8 chars) *'}
+                  value={password}
+                  onChange={(e) => setPassword(e.target.value)}
+                  required={!editingUserId}
+                />
+                <button
+                  type="button"
+                  className="btn btn-ghost btn-xs btn-square"
+                  onClick={() => setShowPassword((p) => !p)}
+                >
+                  {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                </button>
+              </div>
 
-            <label>Role</label>
-            <select value={role} onChange={(e) => setRole(e.target.value)}>
-              <option value="department_lead">Department Lead (Own Guests Only)</option>
-              <option value="gatekeeper">Gatekeeper (Reviews All Depts &amp; Check-In)</option>
-              <option value="admin">Admin</option>
-            </select>
-
-            {role === 'department_lead' && (
-              <>
-                <label>Assign to Department</label>
+              <label className="form-control w-full">
+                <span className="label-text text-xs font-semibold mb-1">RBAC Role *</span>
                 <select
+                  className="select select-bordered w-full"
+                  value={role}
+                  onChange={(e) => setRole(e.target.value)}
+                >
+                  {roles.map((r) => (
+                    <option key={r.slug} value={r.slug}>
+                      {r.name} ({r.slug})
+                    </option>
+                  ))}
+                </select>
+              </label>
+
+              <label className="form-control w-full">
+                <span className="label-text text-xs font-semibold mb-1">
+                  Department {role === 'department_lead' ? '*' : '(Optional)'}
+                </span>
+                <select
+                  className="select select-bordered w-full"
                   value={departmentId}
                   onChange={(e) => setDepartmentId(e.target.value)}
-                  required
+                  required={role === 'department_lead'}
                 >
-                  <option value="">-- Select Department --</option>
+                  <option value="">-- No Department --</option>
                   {departments.map((d) => (
                     <option key={d._id} value={d._id}>
                       {d.name} ({d.code})
                     </option>
                   ))}
                 </select>
-              </>
-            )}
+              </label>
 
-            <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap', marginTop: '0.9rem' }}>
-              <button type="submit">
-                {editingUserId ? 'Save Changes' : 'Create Account'}
-              </button>
-              {editingUserId && (
-                <button type="button" className="secondary" onClick={resetUserForm}>
-                  Cancel Edit
-                </button>
-              )}
+              <div className="flex gap-2 justify-end pt-1">
+                {editingUserId && (
+                  <Button variant="ghost" onClick={resetUserForm}>
+                    Cancel
+                  </Button>
+                )}
+                <Button type="submit" loading={busy}>
+                  {editingUserId ? 'Save Changes' : 'Create Account'}
+                </Button>
+              </div>
             </div>
           </form>
 
-          <h3 style={{ marginTop: '1.4rem' }}>Staff Accounts ({users.length})</h3>
-          {users.map((u) => (
-            <div key={u._id} className="guest-row">
-              <div>
-                <strong>{u.fullName}</strong> — <span>{u.phoneNumber}</span>
-                <div style={{ fontSize: '0.8rem', color: 'var(--muted)' }}>
-                  {u.role.replace('_', ' ').toUpperCase()}
-                  {u.departmentId?.name ? ` • ${u.departmentId.name} (${u.departmentId.code})` : ''}
-                </div>
-              </div>
-              <div style={{ display: 'flex', gap: '0.4rem' }}>
-                <button type="button" className="secondary" onClick={() => startEditUser(u)}>
-                  Edit
-                </button>
-                <button type="button" className="danger" onClick={() => handleDeleteUser(u)}>
-                  Delete
-                </button>
+          <div className="card bg-base-100 border border-base-300 shadow-sm lg:col-span-7">
+            <div className="card-body p-5 gap-3">
+              <h2 className="text-lg font-bold">Staff Accounts ({users.length})</h2>
+              <div className="space-y-2">
+                {users.map((u) => (
+                  <div
+                    key={u._id}
+                    className="flex items-center justify-between gap-3 flex-wrap rounded-xl bg-base-200/60 border border-base-300 px-3.5 py-2.5"
+                  >
+                    <div>
+                      <div className="font-bold">
+                        {u.fullName}{' '}
+                        <span className="font-mono text-xs font-normal text-base-content/70">
+                          {u.phoneNumber}
+                        </span>
+                      </div>
+                      <div className="text-xs text-base-content/70 flex items-center gap-1.5 flex-wrap mt-0.5">
+                        <span className="badge badge-xs badge-primary badge-soft font-semibold">
+                          {u.roleName || u.role}
+                        </span>
+                        {u.departmentId?.name && (
+                          <span>
+                            • {u.departmentId.name} ({u.departmentId.code})
+                          </span>
+                        )}
+                      </div>
+                    </div>
+                    <div className="flex gap-1.5">
+                      <button
+                        type="button"
+                        className="btn btn-xs btn-ghost gap-1"
+                        onClick={() => {
+                          setEditingUserId(u._id);
+                          setFullName(u.fullName || '');
+                          setPhoneNumber(u.phoneNumber || '');
+                          setEmail(u.email || '');
+                          setPassword('');
+                          setRole(u.role || 'department_lead');
+                          setDepartmentId(u.departmentId?._id || '');
+                        }}
+                      >
+                        <Pencil className="w-3.5 h-3.5" />
+                        Edit
+                      </button>
+                      <button
+                        type="button"
+                        className="btn btn-xs btn-ghost text-error gap-1"
+                        onClick={() => handleDeleteUser(u)}
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                        Delete
+                      </button>
+                    </div>
+                  </div>
+                ))}
               </div>
             </div>
-          ))}
+          </div>
         </div>
-      </div>
+      )}
+
+      {/* SECTION 3: RBAC ROLES BUILDER */}
+      {section === 'roles' && (
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+          <form
+            onSubmit={handleSaveRole}
+            className="card bg-base-100 border border-base-300 shadow-sm lg:col-span-7"
+          >
+            <div className="card-body p-5 gap-4">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h2 className="text-lg font-bold">
+                  {editingRoleSlug ? `Edit Role: ${editingRoleSlug}` : 'Create Custom RBAC Role'}
+                </h2>
+                <div className="flex gap-1.5 flex-wrap">
+                  <button
+                    type="button"
+                    className="btn btn-xs btn-outline"
+                    onClick={() => applyRolePreset('security')}
+                  >
+                    Security Preset
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-xs btn-outline"
+                    onClick={() => applyRolePreset('dept')}
+                  >
+                    Dept Preset
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-xs btn-outline"
+                    onClick={() => applyRolePreset('auditor')}
+                  >
+                    Auditor Preset
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-xs btn-ghost"
+                    onClick={() => applyRolePreset('clear')}
+                  >
+                    Clear
+                  </button>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <input
+                  className="input input-bordered w-full font-mono text-sm"
+                  placeholder="Role slug (e.g. front_desk) *"
+                  value={roleSlug}
+                  onChange={(e) => setRoleSlug(e.target.value.toLowerCase().replace(/[^a-z0-9_-]/g, ''))}
+                  disabled={Boolean(editingRoleSlug)}
+                  required
+                />
+                <input
+                  className="input input-bordered w-full"
+                  placeholder="Display Name (e.g. Front Desk) *"
+                  value={roleName}
+                  onChange={(e) => setRoleName(e.target.value)}
+                  required
+                />
+              </div>
+
+              <input
+                className="input input-bordered w-full"
+                placeholder="Role description"
+                value={roleDesc}
+                onChange={(e) => setRoleDesc(e.target.value)}
+              />
+
+              <div className="space-y-3">
+                <div className="text-xs font-bold uppercase tracking-wide text-base-content/60">
+                  Permissions Matrix
+                </div>
+                {Object.entries(catalog).map(([resource, def]) => (
+                  <div key={resource} className="rounded-xl border border-base-300 bg-base-200/40 p-3">
+                    <div className="font-semibold text-sm mb-2 flex items-center gap-1.5">
+                      <Shield className="w-4 h-4 text-primary" aria-hidden="true" />
+                      <span>{def.label}</span>
+                    </div>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
+                      {Object.entries(def.actions).map(([action, label]) => {
+                        const checked = (rolePerms[resource] || []).includes(action);
+                        return (
+                          <label key={action} className="flex items-center gap-2 cursor-pointer text-xs py-1">
+                            <input
+                              type="checkbox"
+                              className="checkbox checkbox-xs checkbox-primary"
+                              checked={checked}
+                              disabled={editingRoleSlug === 'admin'}
+                              onChange={() => togglePermission(resource, action)}
+                            />
+                            <span>{label}</span>
+                          </label>
+                        );
+                      })}
+                    </div>
+                  </div>
+                ))}
+              </div>
+
+              <div className="flex gap-2 justify-end">
+                {editingRoleSlug && (
+                  <Button variant="ghost" onClick={resetRoleForm}>
+                    Cancel Edit
+                  </Button>
+                )}
+                <Button type="submit" loading={busy} disabled={editingRoleSlug === 'admin'}>
+                  {editingRoleSlug ? 'Save Role Permissions' : 'Create Role'}
+                </Button>
+              </div>
+            </div>
+          </form>
+
+          <div className="card bg-base-100 border border-base-300 shadow-sm lg:col-span-5">
+            <div className="card-body p-5 gap-3">
+              <h2 className="text-lg font-bold">Configured Roles ({roles.length})</h2>
+              <div className="space-y-2.5">
+                {roles.map((r) => {
+                  const count = Object.values(r.permissions || {}).reduce(
+                    (sum, list) => sum + (Array.isArray(list) ? list.length : 0),
+                    0
+                  );
+                  return (
+                    <div
+                      key={r.slug}
+                      className="rounded-xl border border-base-300 bg-base-200/50 p-3.5 space-y-2"
+                    >
+                      <div className="flex items-start justify-between gap-2">
+                        <div>
+                          <div className="font-bold flex items-center gap-2">
+                            <span>{r.name}</span>
+                            <span className="badge badge-xs badge-outline font-mono">{r.slug}</span>
+                            {r.isSystem && <span className="badge badge-xs badge-ghost">System</span>}
+                          </div>
+                          {r.description && (
+                            <p className="text-xs text-base-content/70 mt-0.5">{r.description}</p>
+                          )}
+                        </div>
+                        <span className="badge badge-sm badge-primary badge-soft font-mono">
+                          {count} perms
+                        </span>
+                      </div>
+
+                      <div className="flex gap-1.5 justify-end">
+                        <button
+                          type="button"
+                          className="btn btn-xs btn-ghost gap-1"
+                          onClick={() => startEditRole(r)}
+                        >
+                          <Pencil className="w-3.5 h-3.5" />
+                          {r.slug === 'admin' ? 'View' : 'Edit'}
+                        </button>
+                        {!r.isSystem && (
+                          <button
+                            type="button"
+                            className="btn btn-xs btn-ghost text-error gap-1"
+                            onClick={() => handleDeleteRole(r)}
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                            Delete
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* SECTION 4: BOT INTEGRATION */}
+      {section === 'bot' && (
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+          <form
+            onSubmit={handleSaveBot}
+            className="card bg-base-100 border border-base-300 shadow-sm lg:col-span-6"
+          >
+            <div className="card-body p-5 gap-4">
+              <h2 className="text-lg font-bold">Bot Notification Channels</h2>
+
+              <div className="rounded-xl border border-base-300 bg-base-200/40 p-4 space-y-3">
+                <label className="flex items-center justify-between cursor-pointer">
+                  <span className="font-bold text-sm">Telegram Bot Integration</span>
+                  <input
+                    type="checkbox"
+                    className="toggle toggle-primary"
+                    checked={telegramEnabled}
+                    onChange={(e) => setTelegramEnabled(e.target.checked)}
+                  />
+                </label>
+
+                <label className="form-control w-full">
+                  <span className="label-text text-xs mb-1">
+                    Bot Token {botConfig?.hasTelegramBotToken ? `(Saved: ${botConfig.telegramBotTokenMasked})` : ''}
+                  </span>
+                  <input
+                    type="password"
+                    className="input input-bordered input-sm w-full font-mono"
+                    placeholder="123456:ABC-DEF... (leave blank to keep existing)"
+                    value={telegramBotToken}
+                    onChange={(e) => setTelegramBotToken(e.target.value)}
+                  />
+                </label>
+
+                <label className="form-control w-full">
+                  <span className="label-text text-xs mb-1">Default Security / Fallback Chat ID</span>
+                  <input
+                    className="input input-bordered input-sm w-full font-mono"
+                    placeholder="-1001234567890 or user chat ID"
+                    value={telegramDefaultChatId}
+                    onChange={(e) => setTelegramDefaultChatId(e.target.value)}
+                  />
+                </label>
+              </div>
+
+              <div className="rounded-xl border border-base-300 bg-base-200/40 p-4 space-y-3">
+                <label className="flex items-center justify-between cursor-pointer">
+                  <span className="font-bold text-sm">Generic Webhook Bot</span>
+                  <input
+                    type="checkbox"
+                    className="toggle toggle-secondary"
+                    checked={webhookEnabled}
+                    onChange={(e) => setWebhookEnabled(e.target.checked)}
+                  />
+                </label>
+
+                <input
+                  type="url"
+                  className="input input-bordered input-sm w-full font-mono"
+                  placeholder="https://bot.example.com/webhook"
+                  value={webhookUrl}
+                  onChange={(e) => setWebhookUrl(e.target.value)}
+                />
+                <input
+                  type="password"
+                  className="input input-bordered input-sm w-full font-mono"
+                  placeholder={
+                    botConfig?.hasWebhookSecret
+                      ? 'HMAC Secret (saved — leave blank to keep)'
+                      : 'Optional HMAC-SHA256 Signing Secret'
+                  }
+                  value={webhookSecret}
+                  onChange={(e) => setWebhookSecret(e.target.value)}
+                />
+              </div>
+
+              <div className="space-y-1.5">
+                <div className="text-xs font-bold uppercase tracking-wide text-base-content/60">
+                  Trigger Events
+                </div>
+                <label className="flex items-center gap-2 text-sm cursor-pointer">
+                  <input
+                    type="checkbox"
+                    className="checkbox checkbox-sm checkbox-primary"
+                    checked={notifyOnArrival}
+                    onChange={(e) => setNotifyOnArrival(e.target.checked)}
+                  />
+                  <span>Notify when a visitor arrives &amp; checks in at the gate</span>
+                </label>
+                <label className="flex items-center gap-2 text-sm cursor-pointer">
+                  <input
+                    type="checkbox"
+                    className="checkbox checkbox-sm checkbox-primary"
+                    checked={notifyOnDoorRequest}
+                    onChange={(e) => setNotifyOnDoorRequest(e.target.checked)}
+                  />
+                  <span>Notify when door security submits a walk-in entry request</span>
+                </label>
+                <label className="flex items-center gap-2 text-sm cursor-pointer">
+                  <input
+                    type="checkbox"
+                    className="checkbox checkbox-sm checkbox-primary"
+                    checked={notifyOnDecision}
+                    onChange={(e) => setNotifyOnDecision(e.target.checked)}
+                  />
+                  <span>Notify when an invitation is approved / sent back / denied</span>
+                </label>
+                <label className="flex items-center gap-2 text-sm cursor-pointer">
+                  <input
+                    type="checkbox"
+                    className="checkbox checkbox-sm checkbox-primary"
+                    checked={notifyOnInvitationCreated}
+                    onChange={(e) => setNotifyOnInvitationCreated(e.target.checked)}
+                  />
+                  <span>Notify when a department submits a new invitation</span>
+                </label>
+              </div>
+
+              <div className="flex flex-wrap gap-2 justify-between items-center pt-2">
+                <div className="flex items-center gap-2">
+                  <select
+                    className="select select-bordered select-sm"
+                    value={testDeptId}
+                    onChange={(e) => setTestDeptId(e.target.value)}
+                  >
+                    <option value="">Default Chat</option>
+                    {departments.map((d) => (
+                      <option key={d._id} value={d._id}>
+                        {d.name}
+                      </option>
+                    ))}
+                  </select>
+                  <Button size="sm" variant="outline" loading={busy} onClick={handleTestBot}>
+                    <Send className="w-3.5 h-3.5" />
+                    Test Bot
+                  </Button>
+                </div>
+
+                <Button type="submit" loading={busy}>
+                  Save Bot Settings
+                </Button>
+              </div>
+            </div>
+          </form>
+
+          <div className="card bg-base-100 border border-base-300 shadow-sm lg:col-span-6">
+            <div className="card-body p-5 gap-3">
+              <h2 className="text-lg font-bold">Recent Bot Delivery Logs ({botLogs.length})</h2>
+              {botLogs.length === 0 ? (
+                <p className="text-sm text-base-content/60">No bot notifications dispatched yet.</p>
+              ) : (
+                <div className="space-y-2 max-h-[480px] overflow-y-auto">
+                  {botLogs.map((log) => (
+                    <div
+                      key={log._id}
+                      className="rounded-xl border border-base-300 bg-base-200/50 p-3 text-xs space-y-1"
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="flex items-center gap-1.5">
+                          <span className="badge badge-xs badge-outline font-mono uppercase">
+                            {log.channel}
+                          </span>
+                          <span className="font-semibold">{log.event}</span>
+                        </div>
+                        <span
+                          className={`badge badge-xs ${
+                            log.status === 'sent' ? 'badge-success' : 'badge-error'
+                          }`}
+                        >
+                          {log.status}
+                        </span>
+                      </div>
+                      <div className="text-base-content/75 line-clamp-2">{log.messagePreview}</div>
+                      {log.errorMessage && (
+                        <div className="text-error font-mono">{log.errorMessage}</div>
+                      )}
+                      <div className="text-base-content/50 font-mono">
+                        {log.recipient} • {new Date(log.createdAt).toLocaleString()}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

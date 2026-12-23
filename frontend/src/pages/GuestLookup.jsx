@@ -1,5 +1,8 @@
 import { useState } from 'react';
+import { Building2, Calendar, CheckCircle2, MapPin, Search, ShieldAlert, ShieldCheck } from 'lucide-react';
 import api from '../services/api';
+import { toUserMessage } from '../lib/errors';
+import Button from '../components/Button';
 import StatusBadge from '../components/StatusBadge';
 
 export default function GuestLookup() {
@@ -14,13 +17,11 @@ export default function GuestLookup() {
     setResult(null);
     setLoading(true);
     try {
-      const trimmed = query.trim();
-      const isToken = trimmed.toUpperCase().startsWith('PASS-');
-      const params = isToken ? { passToken: trimmed } : { phoneNumber: trimmed };
-      const res = await api.get('/invitations/lookup', { params });
+      const trimmed = query.trim().toUpperCase();
+      const res = await api.get('/invitations/lookup', { params: { passToken: trimmed } });
       setResult(res.data);
     } catch (err) {
-      setError(err.response?.data?.message || 'Pass not found');
+      setError(toUserMessage(err, 'Pass not found'));
     } finally {
       setLoading(false);
     }
@@ -29,70 +30,94 @@ export default function GuestLookup() {
   const dept = result?.invitation?.departmentId;
 
   return (
-    <div className="card" style={{ maxWidth: '640px', margin: '0 auto' }}>
-      <h2 style={{ marginTop: 0 }}>Guest Pass &amp; Destination Lookup</h2>
-      <p style={{ color: 'var(--muted)', fontSize: '0.9rem' }}>
-        Enter your phone number or issued <code>PASS-...</code> code to see your approval status and target department.
-      </p>
-
-      <form onSubmit={handleLookup}>
-        <label>Phone Number or Pass Code</label>
-        <input
-          value={query}
-          onChange={(e) => setQuery(e.target.value)}
-          placeholder="+2519... or PASS-XXXXXX"
-          required
-        />
-        <button type="submit" style={{ marginTop: '0.85rem' }} disabled={loading}>
-          {loading ? 'Searching...' : 'Look Up Pass'}
-        </button>
-      </form>
-
-      {error && <div className="error-msg" style={{ marginTop: '0.9rem' }}>{error}</div>}
-
-      {result?.guest && (
-        <div className="inv-card" style={{ marginTop: '1rem' }}>
-          <div className="inv-header">
-            <div>
-              <strong>{result.guest.fullName}</strong>
-              <div style={{ fontSize: '0.85rem', color: 'var(--muted)' }}>
-                Phone: {result.guest.phoneNumber}
-              </div>
-            </div>
-            <StatusBadge status={result.invitation?.status || 'pending'} />
+    <div className="max-w-xl mx-auto">
+      <div className="card bg-base-100 border border-base-300 shadow-sm">
+        <div className="card-body p-6 gap-4">
+          <div>
+            <h2 className="text-xl font-bold">Visitor Pass Status Lookup</h2>
+            <p className="text-sm text-base-content/70 mt-1">
+              Enter your issued <code className="font-mono font-semibold">PASS-XXXXXX</code> code to check premise entry clearance and destination department.
+            </p>
           </div>
 
-          <p style={{ margin: '0.65rem 0 0.25rem' }}>
-            <strong>Pass Code:</strong>{' '}
-            {result.guest.passToken ? (
-              <span className="token-badge">{result.guest.passToken}</span>
-            ) : (
-              'Pending Gatekeeper Approval'
-            )}
-          </p>
-          <p style={{ margin: '0.25rem 0' }}>
-            <strong>Destination Department:</strong>{' '}
-            {dept?.name ? `${dept.name} (${dept.code})` : 'Assigned Department'}
-            {[dept?.building, dept?.floor].filter(Boolean).length > 0 &&
-              ` — ${[dept.building, dept.floor].filter(Boolean).join(', ')}`}
-          </p>
-          {result.invitation?.purpose && (
-            <p style={{ margin: '0.25rem 0' }}>
-              <strong>Purpose:</strong> {result.invitation.purpose}
-            </p>
+          <form onSubmit={handleLookup} className="flex flex-col sm:flex-row gap-2">
+            <input
+              type="text"
+              className="input input-bordered flex-1 font-mono uppercase"
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+              placeholder="PASS-XXXXXX"
+              required
+            />
+            <Button type="submit" loading={loading}>
+              <Search className="w-4 h-4" aria-hidden="true" />
+              <span>Check Pass</span>
+            </Button>
+          </form>
+
+          {error && (
+            <div role="alert" className="alert alert-error py-2.5 text-sm">
+              <span>{error}</span>
+            </div>
           )}
-          {result.invitation?.scheduledDate && (
-            <p style={{ margin: '0.25rem 0' }}>
-              <strong>Scheduled Visit:</strong>{' '}
-              {new Date(result.invitation.scheduledDate).toLocaleString()}
-            </p>
+
+          {result?.guest && (
+            <div className="rounded-xl border border-base-300 bg-base-200/60 p-4 space-y-3">
+              <div className="flex items-center justify-between gap-2 flex-wrap">
+                <div className="flex items-center gap-2 font-bold">
+                  {result.welcome ? (
+                    <ShieldCheck className="w-5 h-5 text-success" aria-hidden="true" />
+                  ) : (
+                    <ShieldAlert className="w-5 h-5 text-warning" aria-hidden="true" />
+                  )}
+                  <span>{result.headline}</span>
+                </div>
+                <StatusBadge status={result.invitation?.status || 'pending'} />
+              </div>
+
+              <div className="text-sm space-y-1.5">
+                <div>
+                  <span className="text-base-content/60">Visitor:</span>{' '}
+                  <strong>{result.guest.fullName}</strong>{' '}
+                  <span className="badge badge-primary badge-soft font-mono font-bold ml-1">
+                    {result.guest.passToken}
+                  </span>
+                </div>
+
+                <div className="flex items-center gap-1.5">
+                  <Building2 className="w-4 h-4 text-primary shrink-0" aria-hidden="true" />
+                  <span>
+                    <strong>Department:</strong>{' '}
+                    {dept?.name ? `${dept.name} (${dept.code})` : 'Assigned Department'}
+                  </span>
+                </div>
+
+                {[dept?.building, dept?.floor].filter(Boolean).length > 0 && (
+                  <div className="flex items-center gap-1.5 text-base-content/80">
+                    <MapPin className="w-4 h-4 text-base-content/50 shrink-0" aria-hidden="true" />
+                    <span>{[dept.building, dept.floor].filter(Boolean).join(' • ')}</span>
+                  </div>
+                )}
+
+                {result.invitation?.scheduledDate && (
+                  <div className="flex items-center gap-1.5 text-base-content/80">
+                    <Calendar className="w-4 h-4 text-base-content/50 shrink-0" aria-hidden="true" />
+                    <span>{new Date(result.invitation.scheduledDate).toLocaleString()}</span>
+                  </div>
+                )}
+
+                <div className="flex items-center gap-1.5 text-base-content/80">
+                  <CheckCircle2 className="w-4 h-4 text-base-content/50 shrink-0" aria-hidden="true" />
+                  <span>
+                    <strong>Gate Check-In:</strong>{' '}
+                    {result.guest.checkedIn ? 'Checked In' : 'Not Yet Checked In'}
+                  </span>
+                </div>
+              </div>
+            </div>
           )}
-          <p style={{ margin: '0.25rem 0' }}>
-            <strong>Gate Check-In Status:</strong>{' '}
-            {result.guest.checkedIn ? 'Checked In' : 'Not Yet Checked In'}
-          </p>
         </div>
-      )}
+      </div>
     </div>
   );
 }

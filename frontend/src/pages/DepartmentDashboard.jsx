@@ -13,6 +13,7 @@ import {
 } from 'lucide-react';
 import api from '../services/api';
 import { hasPermission } from '../lib/authClient';
+import { COMMON_VISIT_PURPOSES, useI18n } from '../lib/i18nContext';
 import { toUserMessage } from '../lib/errors';
 import StatusBadge from '../components/StatusBadge';
 import Button from '../components/Button';
@@ -32,6 +33,7 @@ const emptyGuest = {
 };
 
 export default function DepartmentDashboard({ permissions }) {
+  const { lang, t } = useI18n();
   const [invitations, setInvitations] = useState([]);
   const [loadingList, setLoadingList] = useState(true);
   const [loadError, setLoadError] = useState('');
@@ -351,13 +353,36 @@ export default function DepartmentDashboard({ permissions }) {
                   </label>
                 )}
 
+                <div className="space-y-1.5">
+                  <span className="text-xs font-semibold text-base-content/70 block">
+                    {t('quickPurposes')}
+                  </span>
+                  <div className="flex flex-wrap gap-1.5">
+                    {COMMON_VISIT_PURPOSES.map((item) => {
+                      const label = lang === 'am' ? item.am : item.en;
+                      return (
+                        <button
+                          key={item.key}
+                          type="button"
+                          onClick={() => setPurpose(label)}
+                          className={`btn btn-xs rounded-full ${
+                            purpose === label ? 'btn-primary' : 'btn-outline border-base-300'
+                          }`}
+                        >
+                          {label}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
                 <label className="form-control w-full">
-                  <span className="label-text font-semibold text-sm mb-1">Purpose of Visit</span>
+                  <span className="label-text font-semibold text-sm mb-1">{t('purposeOfVisit')}</span>
                   <input
                     className="input input-bordered w-full"
                     value={purpose}
                     onChange={(e) => setPurpose(e.target.value)}
-                    placeholder="e.g. Technical inspection & briefing"
+                    placeholder="e.g. Official Meeting"
                     required
                   />
                 </label>

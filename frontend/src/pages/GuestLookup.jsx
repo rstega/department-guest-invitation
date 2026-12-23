@@ -1,11 +1,13 @@
 import { useState } from 'react';
 import { Building2, Calendar, CheckCircle2, MapPin, Search, ShieldAlert, ShieldCheck } from 'lucide-react';
 import api from '../services/api';
+import { useI18n } from '../lib/i18nContext';
 import { toUserMessage } from '../lib/errors';
 import Button from '../components/Button';
 import StatusBadge from '../components/StatusBadge';
 
 export default function GuestLookup() {
+  const { t } = useI18n();
   const [query, setQuery] = useState('');
   const [result, setResult] = useState(null);
   const [error, setError] = useState('');
@@ -34,10 +36,8 @@ export default function GuestLookup() {
       <div className="card bg-base-100 border border-base-300 shadow-sm">
         <div className="card-body p-6 gap-4">
           <div>
-            <h2 className="text-xl font-bold">Visitor Pass Status Lookup</h2>
-            <p className="text-sm text-base-content/70 mt-1">
-              Enter your issued <code className="font-mono font-semibold">PASS-XXXXXX</code> code to check premise entry clearance and destination department.
-            </p>
+            <h2 className="text-xl font-bold">{t('lookupTitle')}</h2>
+            <p className="text-sm text-base-content/70 mt-1">{t('lookupHint')}</p>
           </div>
 
           <form onSubmit={handleLookup} className="flex flex-col sm:flex-row gap-2">
@@ -51,7 +51,7 @@ export default function GuestLookup() {
             />
             <Button type="submit" loading={loading}>
               <Search className="w-4 h-4" aria-hidden="true" />
-              <span>Check Pass</span>
+              <span>{t('checkPass')}</span>
             </Button>
           </form>
 

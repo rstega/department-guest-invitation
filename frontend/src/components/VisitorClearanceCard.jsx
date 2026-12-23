@@ -11,6 +11,7 @@ import {
   XCircle,
 } from 'lucide-react';
 import Button from './Button';
+import { useI18n } from '../lib/i18nContext';
 
 const CLEARANCE_STYLE = {
   WELCOME: {
@@ -59,6 +60,7 @@ export default function VisitorClearanceCard({
   canCheckIn = false,
   canRequestEntry = false,
 }) {
+  const { t } = useI18n();
   if (!verdict) return null;
 
   const cfg = CLEARANCE_STYLE[verdict.clearance] || CLEARANCE_STYLE.NOT_FOUND;
@@ -76,7 +78,7 @@ export default function VisitorClearanceCard({
           <span>{verdict.headline || cfg.bannerText}</span>
         </div>
         <span className={`badge ${cfg.badgeClass} font-bold`}>
-          {verdict.welcome ? 'ALLOWED IN' : verdict.clearance === 'ALREADY_CHECKED_IN' ? 'INSIDE' : 'HOLD / DO NOT ADMIT'}
+          {verdict.welcome ? t('allowedIn') : verdict.clearance === 'ALREADY_CHECKED_IN' ? 'INSIDE' : t('holdDoNotAdmit')}
         </span>
       </div>
 
@@ -185,12 +187,12 @@ export default function VisitorClearanceCard({
         <div className="flex flex-wrap gap-2 justify-end pt-1">
           {verdict.welcome && canCheckIn && guest._id && (
             <Button variant="success" loading={checkingIn} onClick={() => onCheckIn?.(guest, verdict)}>
-              Confirm Check-In &amp; Notify Department
+              {t('confirmCheckIn')}
             </Button>
           )}
           {verdict.clearance === 'NOT_FOUND' && canRequestEntry && (
             <Button variant="primary" onClick={() => onRequestEntry?.(guest)}>
-              Request Entry to Department
+              {t('requestEntryBtn')}
             </Button>
           )}
         </div>

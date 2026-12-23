@@ -5,6 +5,8 @@ import Button from '../components/Button';
 import ErrorBoundary from '../components/ErrorBoundary';
 import VisitorClearanceCard from '../components/VisitorClearanceCard';
 import Login from '../pages/Login';
+import Navbar from '../components/Navbar';
+import { LanguageProvider } from '../lib/i18n';
 import { parseFaydaQr } from '../lib/fayda';
 import { parseMrz } from '../lib/mrz';
 
@@ -131,17 +133,61 @@ describe('VisitorClearanceCard (photo + status, no name tag)', () => {
   });
 });
 
-describe('Login page', () => {
-  it('toggles password visibility and triggers lookup callback', async () => {
+describe('Login page & Amharic + Responsive Navbar', () => {
+  it('toggles password visibility, language to Amharic, and triggers lookup/kiosk callbacks', async () => {
     const user = userEvent.setup();
     const onOpenLookup = vi.fn();
-    render(<Login onLogin={vi.fn()} onOpenLookup={onOpenLookup} />);
+    const onOpenKiosk = vi.fn();
+    render(
+      <LanguageProvider>
+        <Login onLogin={vi.fn()} onOpenLookup={onOpenLookup} onOpenKiosk={onOpenKiosk} />
+      </LanguageProvider>
+    );
 
     const toggle = screen.getByRole('button', { name: /show password/i });
     await user.click(toggle);
     expect(screen.getByRole('button', { name: /hide password/i })).toBeInTheDocument();
 
+    // Switch to Amharic
+    await user.click(screen.getByRole('button', { name: /አማርኛ/i }));
+    expect(screen.getByText(/GBI የእንግዳ መግቢያ ፖርታል/i)).toBeInTheDocument();
+
+    // Switch back to English
+    await user.click(screen.getByRole('button', { name: /english/i }));
+
     await user.click(screen.getByRole('button', { name: /visitor\? check your pass code status/i }));
     expect(onOpenLookup).toHaveBeenCalledTimes(1);
+
+    await user.click(screen.getByRole('button', { name: /security guard pin kiosk/i }));
+    expect(onOpenKiosk).toHaveBeenCalledTimes(1);
+  });
+
+  it('renders Navbar mobile drawer toggle and switches tabs cleanly', async () => {
+    const user = userEvent.setup();
+    const setActiveTab = vi.fn();
+    render(
+      <LanguageProvider>
+        <Navbar
+          user={{ fullName: 'Lead Security', role: 'security', roleName: 'Lead Security' }}
+          permissions={{
+            gate: ['verify', 'checkin', 'request_entry'],
+            history: ['read_all'],
+            guard_kiosk: ['manage_token'],
+          }}
+          activeTab="gate"
+          setActiveTab={setActiveTab}
+          onLogout={vi.fn()}
+          onSwitchToKiosk={vi.fn()}
+          onLockGuard={vi.fn()}
+          theme="corporate"
+          onToggleTheme={vi.fn()}
+        />
+      </LanguageProvider>
+    );
+
+    await user.click(screen.getByRole('button', { name: /open navigation menu/i }));
+    const historyBtns = screen.getAllByRole('button', { name: /history/i });
+    await user.click(historyBtns[0]);
+    expect(setActiveTab).toHaveBeenCalledWith('history');
   });
 });

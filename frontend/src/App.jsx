@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { ArrowLeft } from 'lucide-react';
 import api from './services/api';
 import { authClient, hasPermission } from './lib/authClient';
+import { LanguageProvider } from './lib/i18n';
 import Navbar from './components/Navbar';
 import ErrorBoundary from './components/ErrorBoundary';
 import Login from './pages/Login';
@@ -10,6 +11,7 @@ import DepartmentDashboard from './pages/DepartmentDashboard';
 import GatekeeperDashboard from './pages/GatekeeperDashboard';
 import HistoryPage from './pages/HistoryPage';
 import GuestLookup from './pages/GuestLookup';
+import GuardKiosk from './pages/GuardKiosk';
 
 function resolveDefaultTab(permissions) {
   if (
@@ -41,9 +43,21 @@ function resolveDefaultTab(permissions) {
   return 'lookup';
 }
 
-export default function App() {
+function getInitialKioskParam() {
+  if (typeof window === 'undefined') return null;
+  const params = new URLSearchParams(window.location.search);
+  return params.get('kiosk');
+}
+
+function isInitialKioskPath() {
+  if (typeof window === 'undefined') return false;
+  return window.location.pathname.includes('guard-kiosk') || Boolean(getInitialKioskParam());
+}
+
+function AppShell() {
+  const [kioskTokenParam] = useState(getInitialKioskParam);
   const [sessionState, setSessionState] = useState({ loading: true, user: null, permissions: {} });
-  const [activeTab, setActiveTab] = useState('gate');
+  const [activeTab, setActiveTab] = useState(() => (isInitialKioskPath() ? 'kiosk' : 'gate'));
   const [theme, setTheme] = useState(() => localStorage.getItem('gbi_theme') || 'corporate');
 
   useEffect(() => {
@@ -82,8 +96,26 @@ export default function App() {
 
   const handleLogout = async () => {
     await authClient.signOut().catch(() => {});
+    await api.post('/guards/kiosk/lock').catch(() => {});
     setSessionState({ loading: false, user: null, permissions: {} });
     setActiveTab('gate');
+  };
+
+  const handleSwitchToKiosk = async (opts = {}) => {
+    await api
+      .post('/guards/terminals/switch', {
+        label: opts.label || 'Main Gate Tablet',
+        expiresInHours: opts.expiresInHours || 12,
+      })
+      .catch(() => {});
+    setSessionState({ loading: false, user: null, permissions: {} });
+    setActiveTab('kiosk');
+  };
+
+  const handleLockGuard = async () => {
+    await api.post('/guards/kiosk/lock').catch(() => {});
+    setSessionState({ loading: false, user: null, permissions: {} });
+    setActiveTab('kiosk');
   };
 
   if (sessionState.loading) {
@@ -94,6 +126,21 @@ export default function App() {
           <p className="text-sm text-base-content/70">Verifying session…</p>
         </div>
       </div>
+    );
+  }
+
+  if (!sessionState.user && activeTab === 'kiosk') {
+    return (
+      <ErrorBoundary title="Guard kiosk error">
+        <GuardKiosk
+          tokenFromUrl={kioskTokenParam}
+          onUnlockedLogin={({ user, permissions }) => {
+            setSessionState({ loading: false, user, permissions });
+            setActiveTab(resolveDefaultTab(permissions));
+          }}
+          onGoStaffLogin={() => setActiveTab('gate')}
+        />
+      </ErrorBoundary>
     );
   }
 
@@ -127,6 +174,7 @@ export default function App() {
             setActiveTab(resolveDefaultTab(permissions));
           }}
           onOpenLookup={() => setActiveTab('lookup')}
+          onOpenKiosk={() => setActiveTab('kiosk')}
         />
       </ErrorBoundary>
     );
@@ -135,18 +183,20 @@ export default function App() {
   const { user, permissions } = sessionState;
 
   return (
-    <div className="min-h-[100dvh] bg-base-200 flex flex-col">
+    <div className="min-h-[100dvh] bg-base-200 flex flex-col overflow-x-clip">
       <Navbar
         user={user}
         permissions={permissions}
         activeTab={activeTab}
         setActiveTab={setActiveTab}
         onLogout={handleLogout}
+        onSwitchToKiosk={() => void handleSwitchToKiosk()}
+        onLockGuard={() => void handleLockGuard()}
         theme={theme}
         onToggleTheme={() => setTheme((t) => (t === 'corporate' ? 'business' : 'corporate'))}
       />
 
-      <main className="max-w-7xl w-full mx-auto px-4 sm:px-6 py-6 flex-1">
+      <main className="max-w-7xl w-full mx-auto px-3 sm:px-6 py-5 sm:py-6 flex-1">
         <ErrorBoundary title="Dashboard error" onReset={() => void hydrateSession()}>
           {activeTab === 'lookup' ? (
             <GuestLookup />
@@ -157,10 +207,21 @@ export default function App() {
           ) : activeTab === 'department' ? (
             <DepartmentDashboard permissions={permissions} />
           ) : (
-            <GatekeeperDashboard permissions={permissions} />
+            <GatekeeperDashboard
+              permissions={permissions}
+              onSwitchToKiosk={(opts) => void handleSwitchToKiosk(opts)}
+            />
           )}
         </ErrorBoundary>
       </main>
     </div>
+  );
+}
+
+export default function App() {
+  return (
+    <LanguageProvider>
+      <AppShell />
+    </LanguageProvider>
   );
 }

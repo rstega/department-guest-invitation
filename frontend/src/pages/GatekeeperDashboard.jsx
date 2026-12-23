@@ -9,6 +9,7 @@ import {
   RotateCcw,
   Search,
   Send,
+  Shield,
   ShieldCheck,
   User,
   UserPlus,
@@ -16,11 +17,13 @@ import {
 } from 'lucide-react';
 import api from '../services/api';
 import { hasPermission } from '../lib/authClient';
+import { COMMON_VISIT_PURPOSES, useI18n } from '../lib/i18nContext';
 import { toUserMessage } from '../lib/errors';
 import StatusBadge from '../components/StatusBadge';
 import Button from '../components/Button';
 import VisitorClearanceCard from '../components/VisitorClearanceCard';
 import IdCaptureModal from '../components/scanners/IdCaptureModal';
+import GuardRosterPanel from '../components/GuardRosterPanel';
 
 const emptyDoorGuest = {
   fullName: '',
@@ -35,7 +38,9 @@ const emptyDoorGuest = {
   rawCredential: '',
 };
 
-export default function GatekeeperDashboard({ permissions }) {
+export default function GatekeeperDashboard({ permissions, onSwitchToKiosk }) {
+  const { lang, t } = useI18n();
+
   const canVerify = hasPermission(permissions, 'gate', 'verify');
   const canCheckIn = hasPermission(permissions, 'gate', 'checkin');
   const canRequestEntry = hasPermission(permissions, 'gate', 'request_entry');
@@ -43,32 +48,34 @@ export default function GatekeeperDashboard({ permissions }) {
   const canApprove = hasPermission(permissions, 'invitation', 'approve');
   const canSendBack = hasPermission(permissions, 'invitation', 'send_back');
   const canReject = hasPermission(permissions, 'invitation', 'reject');
+  const canManageGuards =
+    hasPermission(permissions, 'guard_roster', 'read') ||
+    hasPermission(permissions, 'guard_kiosk', 'manage_token');
 
-  const [subTab, setSubTab] = useState(canVerify ? 'verify' : canRequestEntry ? 'door_request' : 'queue');
+  const [subTab, setSubTab] = useState(
+    canVerify ? 'verify' : canRequestEntry ? 'door_request' : 'queue'
+  );
 
-  // Shared departments & queue
   const [departments, setDepartments] = useState([]);
   const [invitations, setInvitations] = useState([]);
   const [loadingQueue, setLoadingQueue] = useState(false);
   const [selectedDept, setSelectedDept] = useState('ALL');
   const [feedbackMap, setFeedbackMap] = useState({});
 
-  // Verify / Check-In state
+  // Verify / Check-In
   const [verifyQuery, setVerifyQuery] = useState('');
   const [verifying, setVerifying] = useState(false);
   const [checkingIn, setCheckingIn] = useState(false);
   const [verdict, setVerdict] = useState(null);
   const [checkinBanner, setCheckinBanner] = useState('');
 
-  // Door Request state
+  // Door Request
   const [doorDeptId, setDoorDeptId] = useState('');
   const [doorPurpose, setDoorPurpose] = useState('');
   const [doorGuest, setDoorGuest] = useState({ ...emptyDoorGuest });
   const [submittingDoor, setSubmittingDoor] = useState(false);
 
-  // Scanner modal state
-  const [scanContext, setScanContext] = useState(null); // { target: 'verify' | 'door', mode: 'fayda' | 'passport' }
-
+  const [scanContext, setScanContext] = useState(null);
   const [message, setMessage] = useState('');
   const [error, setError] = useState('');
 
@@ -240,15 +247,22 @@ export default function GatekeeperDashboard({ permissions }) {
         void runVerify({ faydaQrText: data.rawCredential });
       } else {
         void runVerify({
-          idNumber: data.idNumber,
-          fullName: data.fullName,
+          idNumber: data.idNumber || '',
+          fullName: data.fullName || '',
+          scannedProfile: {
+            fullName: data.fullName || '',
+            idType: data.idType || 'passport',
+            idNumber: data.idNumber || '',
+            dateOfBirth: data.dateOfBirth || '',
+            sex: data.sex || '',
+            nationality: data.nationality || '',
+            expiryDate: data.expiryDate || '',
+            photoDataUrl: data.photoDataUrl || '',
+          },
         });
       }
     } else if (scanContext.target === 'door') {
-      setDoorGuest((prev) => ({
-        ...prev,
-        ...data,
-      }));
+      setDoorGuest((prev) => ({ ...prev, ...data }));
     }
   };
 
@@ -259,39 +273,63 @@ export default function GatekeeperDashboard({ permissions }) {
 
   return (
     <div className="space-y-5">
-      {/* Top Sub-Navigation */}
-      <div role="tablist" className="tabs tabs-boxed bg-base-100 border border-base-300 p-1.5 flex-wrap">
+      {/* Responsive Sub-Tabs */}
+      <div
+        role="tablist"
+        className="flex flex-wrap gap-1.5 bg-base-100 border border-base-300 rounded-2xl p-1.5"
+      >
         {canVerify && (
           <button
             type="button"
             role="tab"
-            className={`tab gap-1.5 ${subTab === 'verify' ? 'tab-active' : ''}`}
+            className={`btn btn-sm gap-1.5 min-h-10 ${
+              subTab === 'verify' ? 'btn-primary' : 'btn-ghost'
+            }`}
             onClick={() => setSubTab('verify')}
           >
-            <ShieldCheck className="w-4 h-4" aria-hidden="true" />
-            <span>Verify &amp; Check-In</span>
+            <ShieldCheck className="w-4 h-4 shrink-0" aria-hidden="true" />
+            <span>{t('verifyTab')}</span>
           </button>
         )}
         {canRequestEntry && (
           <button
             type="button"
             role="tab"
-            className={`tab gap-1.5 ${subTab === 'door_request' ? 'tab-active' : ''}`}
+            className={`btn btn-sm gap-1.5 min-h-10 ${
+              subTab === 'door_request' ? 'btn-primary' : 'btn-ghost'
+            }`}
             onClick={() => setSubTab('door_request')}
           >
-            <UserPlus className="w-4 h-4" aria-hidden="true" />
-            <span>Request Dept Entry</span>
+            <UserPlus className="w-4 h-4 shrink-0" aria-hidden="true" />
+            <span>{t('doorRequestTab')}</span>
           </button>
         )}
         {canReviewQueue && (
           <button
             type="button"
             role="tab"
-            className={`tab gap-1.5 ${subTab === 'queue' ? 'tab-active' : ''}`}
+            className={`btn btn-sm gap-1.5 min-h-10 ${
+              subTab === 'queue' ? 'btn-primary' : 'btn-ghost'
+            }`}
             onClick={() => setSubTab('queue')}
           >
-            <ClipboardList className="w-4 h-4" aria-hidden="true" />
-            <span>Review Queue ({invitations.length})</span>
+            <ClipboardList className="w-4 h-4 shrink-0" aria-hidden="true" />
+            <span>
+              {t('reviewQueueTab')} ({invitations.length})
+            </span>
+          </button>
+        )}
+        {canManageGuards && (
+          <button
+            type="button"
+            role="tab"
+            className={`btn btn-sm gap-1.5 min-h-10 ${
+              subTab === 'guards' ? 'btn-primary' : 'btn-ghost'
+            }`}
+            onClick={() => setSubTab('guards')}
+          >
+            <Shield className="w-4 h-4 shrink-0" aria-hidden="true" />
+            <span>{t('guardRosterTab')}</span>
           </button>
         )}
       </div>
@@ -321,10 +359,8 @@ export default function GatekeeperDashboard({ permissions }) {
             <div className="card-body p-5 gap-4">
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <div>
-                  <h2 className="text-lg font-bold">Gate Arrival Verification</h2>
-                  <p className="text-xs text-base-content/70">
-                    Scan Fayda QR, Passport MRZ, or enter Pass Code / Phone / ID to view photo, details &amp; premise clearance.
-                  </p>
+                  <h2 className="text-lg font-bold">{t('gateVerifyTitle')}</h2>
+                  <p className="text-xs text-base-content/70">{t('gateVerifyHint')}</p>
                 </div>
                 <div className="flex flex-wrap gap-2">
                   <Button
@@ -333,7 +369,7 @@ export default function GatekeeperDashboard({ permissions }) {
                     onClick={() => setScanContext({ target: 'verify', mode: 'fayda' })}
                   >
                     <QrCode className="w-4 h-4" />
-                    Scan Fayda QR
+                    {t('scanFayda')}
                   </Button>
                   <Button
                     variant="secondary"
@@ -341,7 +377,7 @@ export default function GatekeeperDashboard({ permissions }) {
                     onClick={() => setScanContext({ target: 'verify', mode: 'passport' })}
                   >
                     <BookOpen className="w-4 h-4" />
-                    Scan Passport
+                    {t('scanPassport')}
                   </Button>
                 </div>
               </div>
@@ -351,12 +387,12 @@ export default function GatekeeperDashboard({ permissions }) {
                   className="input input-bordered flex-1 font-mono"
                   value={verifyQuery}
                   onChange={(e) => setVerifyQuery(e.target.value)}
-                  placeholder="Enter PASS-XXXXXX, +2519..., FIN, or Passport #"
+                  placeholder={t('verifyPlaceholder')}
                   required
                 />
                 <Button type="submit" loading={verifying}>
                   <Search className="w-4 h-4" />
-                  Verify Visitor
+                  {t('verifyVisitor')}
                 </Button>
               </form>
             </div>
@@ -379,10 +415,8 @@ export default function GatekeeperDashboard({ permissions }) {
           <div className="card-body p-5 sm:p-6 gap-4">
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div>
-                <h2 className="text-lg font-bold">Request Entry to Specific Department</h2>
-                <p className="text-xs text-base-content/70">
-                  For walk-in visitors at the door. Scan Fayda QR or Passport, select the destination department, and notify them immediately.
-                </p>
+                <h2 className="text-lg font-bold">{t('doorRequestTitle')}</h2>
+                <p className="text-xs text-base-content/70">{t('doorRequestHint')}</p>
               </div>
               <div className="flex gap-2">
                 <Button
@@ -391,7 +425,7 @@ export default function GatekeeperDashboard({ permissions }) {
                   onClick={() => setScanContext({ target: 'door', mode: 'fayda' })}
                 >
                   <QrCode className="w-4 h-4" />
-                  Scan Fayda QR
+                  {t('scanFayda')}
                 </Button>
                 <Button
                   size="sm"
@@ -399,7 +433,7 @@ export default function GatekeeperDashboard({ permissions }) {
                   onClick={() => setScanContext({ target: 'door', mode: 'passport' })}
                 >
                   <BookOpen className="w-4 h-4" />
-                  Scan Passport
+                  {t('scanPassport')}
                 </Button>
               </div>
             </div>
@@ -424,14 +458,14 @@ export default function GatekeeperDashboard({ permissions }) {
             <form onSubmit={handleDoorRequestSubmit} className="space-y-3">
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <label className="form-control w-full">
-                  <span className="label-text font-semibold text-sm mb-1">Target Department *</span>
+                  <span className="label-text font-semibold text-sm mb-1">{t('targetDept')}</span>
                   <select
                     className="select select-bordered w-full"
                     value={doorDeptId}
                     onChange={(e) => setDoorDeptId(e.target.value)}
                     required
                   >
-                    <option value="">-- Select Department --</option>
+                    <option value="">{t('selectDept')}</option>
                     {departments.map((d) => (
                       <option key={d._id} value={d._id}>
                         {d.name} ({d.code}) {[d.building, d.floor].filter(Boolean).join(' • ')}
@@ -441,7 +475,7 @@ export default function GatekeeperDashboard({ permissions }) {
                 </label>
 
                 <label className="form-control w-full">
-                  <span className="label-text font-semibold text-sm mb-1">ID Source</span>
+                  <span className="label-text font-semibold text-sm mb-1">{t('idSource')}</span>
                   <select
                     className="select select-bordered w-full"
                     value={doorGuest.idType}
@@ -456,8 +490,8 @@ export default function GatekeeperDashboard({ permissions }) {
               </div>
 
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                <label className="form-control w-full sm:col-span-1">
-                  <span className="label-text font-semibold text-sm mb-1">Visitor Full Name *</span>
+                <label className="form-control w-full">
+                  <span className="label-text font-semibold text-sm mb-1">{t('visitorName')}</span>
                   <input
                     className="input input-bordered w-full"
                     value={doorGuest.fullName}
@@ -467,7 +501,7 @@ export default function GatekeeperDashboard({ permissions }) {
                   />
                 </label>
                 <label className="form-control w-full">
-                  <span className="label-text font-semibold text-sm mb-1">FIN / Passport / ID #</span>
+                  <span className="label-text font-semibold text-sm mb-1">{t('idNumberLabel')}</span>
                   <input
                     className="input input-bordered w-full font-mono"
                     value={doorGuest.idNumber}
@@ -476,7 +510,7 @@ export default function GatekeeperDashboard({ permissions }) {
                   />
                 </label>
                 <label className="form-control w-full">
-                  <span className="label-text font-semibold text-sm mb-1">Phone Number</span>
+                  <span className="label-text font-semibold text-sm mb-1">{t('phoneLabel')}</span>
                   <input
                     className="input input-bordered w-full"
                     value={doorGuest.phoneNumber}
@@ -486,13 +520,35 @@ export default function GatekeeperDashboard({ permissions }) {
                 </label>
               </div>
 
+              <div className="space-y-1.5">
+                <div className="text-xs font-semibold text-base-content/70">{t('quickPurposes')}</div>
+                <div className="flex flex-wrap gap-1.5">
+                  {COMMON_VISIT_PURPOSES.map((item) => {
+                    const label = lang === 'am' ? item.am : item.en;
+                    const active = doorPurpose === label;
+                    return (
+                      <button
+                        key={item.key}
+                        type="button"
+                        onClick={() => setDoorPurpose(label)}
+                        className={`btn btn-xs rounded-full ${
+                          active ? 'btn-primary' : 'btn-outline border-base-300'
+                        }`}
+                      >
+                        {label}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
               <label className="form-control w-full">
-                <span className="label-text font-semibold text-sm mb-1">Purpose / Who They Are Visiting *</span>
+                <span className="label-text font-semibold text-sm mb-1">{t('purposeLabel')}</span>
                 <input
                   className="input input-bordered w-full"
                   value={doorPurpose}
                   onChange={(e) => setDoorPurpose(e.target.value)}
-                  placeholder="e.g. Delivery for Ato Dawit / Unscheduled vendor meeting"
+                  placeholder="e.g. Delivery / Official Meeting"
                   required
                 />
               </label>
@@ -500,7 +556,7 @@ export default function GatekeeperDashboard({ permissions }) {
               <div className="flex justify-end pt-2">
                 <Button type="submit" variant="primary" loading={submittingDoor}>
                   <Send className="w-4 h-4" />
-                  Send Entry Request &amp; Notify Department
+                  {t('sendDoorRequest')}
                 </Button>
               </div>
             </form>
@@ -514,7 +570,7 @@ export default function GatekeeperDashboard({ permissions }) {
           <div className="card-body p-5 gap-4">
             <div className="flex flex-wrap items-center justify-between gap-3">
               <h2 className="text-lg font-bold">
-                All Department Requests ({visibleInvitations.length})
+                {t('reviewQueueTab')} ({visibleInvitations.length})
               </h2>
               <div className="flex items-center gap-2 flex-wrap">
                 <select
@@ -531,7 +587,7 @@ export default function GatekeeperDashboard({ permissions }) {
                 </select>
                 <button type="button" className="btn btn-sm btn-ghost gap-1" onClick={loadData}>
                   <RefreshCw className="w-4 h-4" aria-hidden="true" />
-                  Refresh
+                  {t('refresh')}
                 </button>
               </div>
             </div>
@@ -549,7 +605,10 @@ export default function GatekeeperDashboard({ permissions }) {
                 {visibleInvitations.map((inv) => {
                   const dept = inv.departmentId;
                   return (
-                    <div key={inv._id} className="rounded-xl border border-base-300 bg-base-200/40 p-4 space-y-3">
+                    <div
+                      key={inv._id}
+                      className="rounded-xl border border-base-300 bg-base-200/40 p-4 space-y-3"
+                    >
                       <div className="flex items-start justify-between gap-2 flex-wrap">
                         <div className="space-y-1">
                           <div className="flex items-center gap-2 flex-wrap">
@@ -657,7 +716,7 @@ export default function GatekeeperDashboard({ permissions }) {
                                 onClick={() => handleDecision(inv._id, 'reject')}
                               >
                                 <XCircle className="w-4 h-4" />
-                                Deny
+                                {t('deny')}
                               </Button>
                             )}
                           </div>
@@ -670,6 +729,11 @@ export default function GatekeeperDashboard({ permissions }) {
             )}
           </div>
         </div>
+      )}
+
+      {/* TAB 4: Guard Roster & Kiosk */}
+      {subTab === 'guards' && canManageGuards && (
+        <GuardRosterPanel permissions={permissions} onSwitchToKiosk={onSwitchToKiosk} />
       )}
 
       <IdCaptureModal

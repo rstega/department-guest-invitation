@@ -12,11 +12,13 @@ import {
 } from 'lucide-react';
 import api from '../services/api';
 import { hasPermission } from '../lib/authClient';
+import { useI18n } from '../lib/i18nContext';
 import { toUserMessage } from '../lib/errors';
 import StatusBadge from '../components/StatusBadge';
 import Button from '../components/Button';
 
 export default function HistoryPage({ permissions }) {
+  const { t } = useI18n();
   const canReadAll = hasPermission(permissions, 'history', 'read_all');
 
   const [tab, setTab] = useState('visits');
@@ -135,11 +137,9 @@ export default function HistoryPage({ permissions }) {
         <div>
           <h1 className="text-xl font-bold flex items-center gap-2">
             <HistoryIcon className="w-5 h-5 text-primary" aria-hidden="true" />
-            <span>Visit History &amp; Audit Trail</span>
+            <span>{t('historyTitle')}</span>
           </h1>
-          <p className="text-xs text-base-content/70">
-            Review past visitor passes, door entry requests, check-ins, and security audit timelines.
-          </p>
+          <p className="text-xs text-base-content/70">{t('historySubtitle')}</p>
         </div>
 
         <div role="tablist" className="tabs tabs-boxed bg-base-100 border border-base-300 p-1">
@@ -150,7 +150,9 @@ export default function HistoryPage({ permissions }) {
             onClick={() => setTab('visits')}
           >
             <HistoryIcon className="w-3.5 h-3.5" aria-hidden="true" />
-            <span>Visitor Records ({total})</span>
+            <span>
+              {t('visitorRecords')} ({total})
+            </span>
           </button>
           <button
             type="button"
@@ -159,7 +161,7 @@ export default function HistoryPage({ permissions }) {
             onClick={() => setTab('audit')}
           >
             <Activity className="w-3.5 h-3.5" aria-hidden="true" />
-            <span>Activity Log</span>
+            <span>{t('activityLog')}</span>
           </button>
         </div>
       </div>

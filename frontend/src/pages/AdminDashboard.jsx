@@ -388,11 +388,14 @@ export default function AdminDashboard() {
 
   return (
     <div className="space-y-5">
-      <div role="tablist" className="tabs tabs-boxed bg-base-100 border border-base-300 p-1.5 flex-wrap">
+      <div
+        role="tablist"
+        className="flex flex-wrap gap-1.5 bg-base-100 border border-base-300 rounded-2xl p-1.5"
+      >
         <button
           type="button"
           role="tab"
-          className={`tab gap-1.5 ${section === 'departments' ? 'tab-active' : ''}`}
+          className={`btn btn-sm gap-1.5 min-h-10 ${section === 'departments' ? 'btn-primary' : 'btn-ghost'}`}
           onClick={() => setSection('departments')}
         >
           <Building2 className="w-4 h-4" aria-hidden="true" />
@@ -401,7 +404,7 @@ export default function AdminDashboard() {
         <button
           type="button"
           role="tab"
-          className={`tab gap-1.5 ${section === 'users' ? 'tab-active' : ''}`}
+          className={`btn btn-sm gap-1.5 min-h-10 ${section === 'users' ? 'btn-primary' : 'btn-ghost'}`}
           onClick={() => setSection('users')}
         >
           <Users className="w-4 h-4" aria-hidden="true" />
@@ -410,7 +413,7 @@ export default function AdminDashboard() {
         <button
           type="button"
           role="tab"
-          className={`tab gap-1.5 ${section === 'roles' ? 'tab-active' : ''}`}
+          className={`btn btn-sm gap-1.5 min-h-10 ${section === 'roles' ? 'btn-primary' : 'btn-ghost'}`}
           onClick={() => setSection('roles')}
         >
           <KeyRound className="w-4 h-4" aria-hidden="true" />
@@ -419,7 +422,7 @@ export default function AdminDashboard() {
         <button
           type="button"
           role="tab"
-          className={`tab gap-1.5 ${section === 'bot' ? 'tab-active' : ''}`}
+          className={`btn btn-sm gap-1.5 min-h-10 ${section === 'bot' ? 'btn-primary' : 'btn-ghost'}`}
           onClick={() => setSection('bot')}
         >
           <Bot className="w-4 h-4" aria-hidden="true" />

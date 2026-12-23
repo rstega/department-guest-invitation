@@ -151,13 +151,7 @@ export default function GatekeeperDashboard({ permissions, onSwitchToKiosk }) {
     e.preventDefault();
     const raw = verifyQuery.trim();
     if (!raw) return;
-    if (/^PASS-/i.test(raw)) {
-      void runVerify({ passToken: raw.toUpperCase() });
-    } else if (/^\+?\d{7,}$/.test(raw.replace(/\s+/g, ''))) {
-      void runVerify({ phoneNumber: raw });
-    } else {
-      void runVerify({ idNumber: raw, fullName: raw });
-    }
+    void runVerify({ query: raw });
   };
 
   const handleConfirmCheckIn = async (guest, currentVerdict) => {
@@ -458,44 +452,50 @@ export default function GatekeeperDashboard({ permissions, onSwitchToKiosk }) {
                       {issuedStayPass.passToken}
                     </span>
                   </div>
-                  <div className="flex flex-wrap gap-1.5 text-xs">
-                    <span className={`badge badge-sm ${issuedStayPass.sms === 'sent' ? 'badge-success' : 'badge-ghost'}`}>
-                      SMS: {issuedStayPass.sms}
-                    </span>
-                    <span className={`badge badge-sm ${issuedStayPass.telegram === 'sent' ? 'badge-success' : 'badge-ghost'}`}>
-                      Telegram: {issuedStayPass.telegram}
-                    </span>
-                  </div>
+                  <span className={`badge badge-sm ${issuedStayPass.telegram === 'sent' ? 'badge-success' : 'badge-ghost'}`}>
+                    Telegram Direct: {issuedStayPass.telegram}
+                  </span>
                 </div>
+
+                {issuedStayPass.telegramDeepLink && (
+                  <div className="text-xs bg-primary/10 border border-primary/30 rounded-xl px-3 py-2 flex flex-wrap items-center justify-between gap-2">
+                    <span>
+                      Guest Telegram Check Link:{' '}
+                      <code className="font-mono font-semibold">{issuedStayPass.telegramDeepLink}</code>
+                    </span>
+                    <button
+                      type="button"
+                      className="btn btn-xs btn-primary gap-1"
+                      onClick={() => void navigator.clipboard?.writeText(issuedStayPass.telegramDeepLink)}
+                    >
+                      <Copy className="w-3.5 h-3.5" />
+                      Copy Bot Link
+                    </button>
+                  </div>
+                )}
 
                 <div className="rounded-xl bg-base-200 border border-base-300 p-3 flex flex-wrap items-center justify-between gap-2 text-xs">
                   <code className="font-mono break-all flex-1">{issuedStayPass.smsText}</code>
                   <button
                     type="button"
-                    className="btn btn-xs btn-primary gap-1"
+                    className="btn btn-xs btn-outline gap-1"
                     onClick={() => void navigator.clipboard?.writeText(issuedStayPass.smsText)}
                   >
                     <Copy className="w-3.5 h-3.5" />
-                    Copy SMS / Link
+                    Copy Pass Details
                   </button>
                 </div>
 
-                <form onSubmit={handleResendStayPass} className="grid grid-cols-1 sm:grid-cols-3 gap-2 items-center">
-                  <input
-                    className="input input-bordered input-sm w-full"
-                    placeholder="Guest Phone (+2519...)"
-                    value={resendPhone}
-                    onChange={(e) => setResendPhone(e.target.value)}
-                  />
+                <form onSubmit={handleResendStayPass} className="grid grid-cols-1 sm:grid-cols-2 gap-2 items-center">
                   <input
                     className="input input-bordered input-sm w-full font-mono"
-                    placeholder="Guest Telegram Chat ID (optional)"
+                    placeholder="Guest Telegram Chat ID (from /start in bot)"
                     value={resendTg}
                     onChange={(e) => setResendTg(e.target.value)}
                   />
-                  <Button type="submit" size="sm" variant="outline" loading={resendingPass}>
+                  <Button type="submit" size="sm" variant="primary" loading={resendingPass}>
                     <Send className="w-3.5 h-3.5" />
-                    Send / Re-Send Stay ID
+                    Send Stay ID via Telegram Bot
                   </Button>
                 </form>
               </div>

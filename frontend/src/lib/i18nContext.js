@@ -41,7 +41,7 @@ export const TRANSLATIONS = {
     scanFayda: 'Scan Fayda QR',
     scanPassport: 'Scan Passport',
     verifyVisitor: 'Verify Visitor',
-    verifyPlaceholder: 'Enter PASS-XXXXXX, +2519..., FIN, or Passport #',
+    verifyPlaceholder: 'Enter PASS-XXXXXX, Phone, Name, FIN, or Passport #',
     doorRequestTitle: 'Request Entry to Specific Department',
     doorRequestHint:
       'For walk-in visitors at the door. Scan Fayda QR or Passport, select the destination department, and notify them immediately.',
@@ -92,8 +92,8 @@ export const TRANSLATIONS = {
     activityLog: 'Activity Log',
     applyFilters: 'Apply Filters',
     refresh: 'Refresh',
-    lookupTitle: 'Visitor Pass Status Lookup',
-    lookupHint: 'Enter your issued PASS-XXXXXX code to check premise entry clearance and destination department.',
+    lookupTitle: 'Visitor Pass Status & Recovery',
+    lookupHint: 'Enter your PASS-XXXXXX Stay ID, phone number, full name, or scan your Fayda QR / Passport to check your validity card.',
     checkPass: 'Check Pass',
   },
   am: {
@@ -126,7 +126,7 @@ export const TRANSLATIONS = {
     scanFayda: 'ፋይዳ QR ስካን',
     scanPassport: 'ፓስፖርት ስካን',
     verifyVisitor: 'እንግዳ አረጋግጥ',
-    verifyPlaceholder: 'PASS-XXXXXX፣ +2519...፣ FIN ወይም ፓስፖርት ቁጥር ያስገቡ',
+    verifyPlaceholder: 'PASS-XXXXXX፣ ስልክ፣ ሙሉ ስም፣ FIN ወይም ፓስፖርት ቁጥር ያስገቡ',
     doorRequestTitle: 'ወደ ተወሰነ ክፍል የመግቢያ ጥያቄ ላክ',
     doorRequestHint:
       'ያልተቀጠሩ እንግዶች በበር ሲመጡ ፋይዳ QR ወይም ፓስፖርት ስካን በማድረግ የሚሄዱበትን ክፍል ይምረጡ እና ወዲያውኑ ያሳውቁ።',
@@ -178,7 +178,7 @@ export const TRANSLATIONS = {
     applyFilters: 'አጣራ',
     refresh: 'አድስ',
     lookupTitle: 'የእንግዳ ፓስ ሁኔታ ፍለጋ',
-    lookupHint: 'የመግቢያ ፈቃድዎን እና መድረሻ ክፍልዎን ለማየት የተሰጠዎትን PASS-XXXXXX ኮድ ያስገቡ።',
+    lookupHint: 'የመግቢያ ፈቃድዎን ለማየት PASS-XXXXXX ኮድ፣ ስልክ ቁጥር፣ ሙሉ ስም ያስገቡ ወይም ፋይዳ QR / ፓስፖርት ስካን ያድርጉ።',
     checkPass: 'ፓስ አረጋግጥ',
   },
 };

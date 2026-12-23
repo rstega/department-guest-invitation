@@ -5,6 +5,7 @@ const { createAuth } = require('./auth');
 const { createApp } = require('./app');
 const Role = require('./models/Role');
 const { SYSTEM_ROLE_DEFINITIONS } = require('./rbac/permissions');
+const { startTelegramPolling } = require('./services/telegramBotRunner');
 
 async function ensureSystemRoles() {
   for (const [slug, def] of Object.entries(SYSTEM_ROLE_DEFINITIONS)) {
@@ -46,6 +47,7 @@ async function start() {
 
   app.listen(env.PORT, () => {
     console.log(`Server running on http://localhost:${env.PORT}`);
+    void startTelegramPolling();
   });
 }
 

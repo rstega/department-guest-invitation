@@ -54,7 +54,9 @@ async function getEffectiveBotConfig() {
   return {
     telegramEnabled: doc ? Boolean(doc.telegramEnabled) : Boolean(telegramToken),
     telegramBotToken: telegramToken,
+    telegramBotUsername: doc?.telegramBotUsername || '',
     telegramDefaultChatId: doc?.telegramDefaultChatId || env.TELEGRAM_DEFAULT_CHAT_ID || '',
+    telegramPollingEnabled: doc ? doc.telegramPollingEnabled !== false : true,
     webhookEnabled: doc ? Boolean(doc.webhookEnabled) : Boolean(env.BOT_WEBHOOK_URL),
     webhookUrl: doc?.webhookUrl || env.BOT_WEBHOOK_URL || '',
     webhookSecret,
@@ -79,7 +81,9 @@ async function getSanitizedBotConfig() {
     telegramEnabled: cfg.telegramEnabled,
     hasTelegramBotToken: Boolean(cfg.telegramBotToken),
     telegramBotTokenMasked: maskSecret(cfg.telegramBotToken),
+    telegramBotUsername: cfg.telegramBotUsername,
     telegramDefaultChatId: cfg.telegramDefaultChatId,
+    telegramPollingEnabled: cfg.telegramPollingEnabled,
     webhookEnabled: cfg.webhookEnabled,
     webhookUrl: cfg.webhookUrl,
     hasWebhookSecret: Boolean(cfg.webhookSecret),
@@ -105,10 +109,17 @@ async function updateBotConfig(updates) {
   if (typeof updates.telegramEnabled === 'boolean') existing.telegramEnabled = updates.telegramEnabled;
   if (typeof updates.telegramBotToken === 'string' && updates.telegramBotToken.trim()) {
     existing.telegramBotTokenEncrypted = encrypt(updates.telegramBotToken.trim());
+    existing.telegramBotUsername = '';
   }
-  if (updates.clearTelegramBotToken) existing.telegramBotTokenEncrypted = '';
+  if (updates.clearTelegramBotToken) {
+    existing.telegramBotTokenEncrypted = '';
+    existing.telegramBotUsername = '';
+  }
   if (typeof updates.telegramDefaultChatId === 'string') {
     existing.telegramDefaultChatId = updates.telegramDefaultChatId.trim();
+  }
+  if (typeof updates.telegramPollingEnabled === 'boolean') {
+    existing.telegramPollingEnabled = updates.telegramPollingEnabled;
   }
 
   if (typeof updates.webhookEnabled === 'boolean') existing.webhookEnabled = updates.webhookEnabled;
@@ -195,7 +206,7 @@ function buildTelegramMessage({ event, invitation, guests = [], department, acto
   return lines.join('\n');
 }
 
-async function sendTelegramMessage({ token, chatId, text, photoDataUrl }) {
+async function sendTelegramMessage({ token, chatId, text, photoDataUrl, replyMarkup = null }) {
   if (photoDataUrl && /^data:image\/(webp|png|jpeg);base64,/.test(photoDataUrl)) {
     try {
       const [meta, b64] = photoDataUrl.split(',');
@@ -206,6 +217,7 @@ async function sendTelegramMessage({ token, chatId, text, photoDataUrl }) {
       form.append('chat_id', chatId);
       form.append('caption', text.slice(0, 1020));
       form.append('parse_mode', 'HTML');
+      if (replyMarkup) form.append('reply_markup', JSON.stringify(replyMarkup));
       form.append('photo', new Blob([buf], { type: mime }), `visitor.${ext}`);
 
       const res = await fetch(`https://api.telegram.org/bot${token}/sendPhoto`, {
@@ -219,15 +231,18 @@ async function sendTelegramMessage({ token, chatId, text, photoDataUrl }) {
     }
   }
 
+  const payload = {
+    chat_id: chatId,
+    text,
+    parse_mode: 'HTML',
+    disable_web_page_preview: true,
+  };
+  if (replyMarkup) payload.reply_markup = replyMarkup;
+
   const res = await fetch(`https://api.telegram.org/bot${token}/sendMessage`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      chat_id: chatId,
-      text,
-      parse_mode: 'HTML',
-      disable_web_page_preview: true,
-    }),
+    body: JSON.stringify(payload),
     signal: AbortSignal.timeout(8000),
   });
 
@@ -285,9 +300,14 @@ async function sendSmsMessage({ provider, apiUrl, apiKey, senderId, to, message,
   if (!res.ok) throw new Error(`SMS webhook ${res.status}`);
 }
 
-function buildGuestStayMessage({ guest, invitation, department }) {
+async function buildGuestStayMessage({ guest, invitation, department }) {
+  const cfg = await getEffectiveBotConfig();
   const origin = allowedOrigins[0] || 'http://localhost:5173';
   const verifyUrl = `${origin}/?pass=${encodeURIComponent(guest.passToken || '')}`;
+  const telegramDeepLink =
+    cfg.telegramBotUsername && guest.passToken
+      ? `https://t.me/${cfg.telegramBotUsername}?start=${encodeURIComponent(guest.passToken)}`
+      : '';
   const deptLabel = department?.name
     ? `${department.name}${department.code ? ` (${department.code})` : ''}`
     : 'Assigned Department';
@@ -297,18 +317,25 @@ function buildGuestStayMessage({ guest, invitation, department }) {
     : 'End of visit day';
   const smsText = `GBI Stay Pass: ${guest.passToken} | Dept: ${deptLabel} | Approved: ${new Date(
     approvedAt
-  ).toLocaleString()} | Valid Until: ${validUntil} | Verify: ${verifyUrl}`;
-  return { smsText, verifyUrl, deptLabel, approvedAt, validUntil };
+  ).toLocaleString()} | Valid Until: ${validUntil}${telegramDeepLink ? ` | Telegram: ${telegramDeepLink}` : ` | Verify: ${verifyUrl}`}`;
+  return { smsText, verifyUrl, telegramDeepLink, deptLabel, approvedAt, validUntil };
 }
 
 /**
- * Send Stay ID + validity window directly to the guest via SMS and/or Telegram.
+ * Send Stay ID + validity window directly to the guest via Telegram (and SMS if enabled).
  */
 async function dispatchGuestStayPass({ event, guest, invitation, department, forceSms = false, testPhone = '' }) {
-  const { smsText, verifyUrl } = buildGuestStayMessage({ guest, invitation, department });
+  const { smsText, verifyUrl, telegramDeepLink } = await buildGuestStayMessage({ guest, invitation, department });
   const cfg = await getEffectiveBotConfig();
   const targetPhone = testPhone || guest.phoneNumber || '';
-  const delivery = { sms: 'skipped', telegram: 'skipped', smsText, verifyUrl };
+  const delivery = {
+    sms: 'skipped',
+    telegram: 'skipped',
+    smsText,
+    verifyUrl,
+    telegramDeepLink,
+    botUsername: cfg.telegramBotUsername || '',
+  };
 
   const shouldSms =
     forceSms ||
@@ -433,6 +460,18 @@ async function dispatchBotNotification({
 
     if (cfg.telegramEnabled && cfg.telegramBotToken && chatIds.length > 0) {
       const firstPhoto = guests.find((g) => g.photoDataUrl)?.photoDataUrl || null;
+      const replyMarkup =
+        event === 'door_entry_requested' && invitation?._id
+          ? {
+              inline_keyboard: [
+                [
+                  { text: '🟢 Approve & Issue Pass', callback_data: `door_approve:${invitation._id}` },
+                  { text: '🔴 Deny Entry', callback_data: `door_reject:${invitation._id}` },
+                ],
+              ],
+            }
+          : null;
+
       for (const chatId of chatIds) {
         try {
           await sendTelegramMessage({
@@ -440,6 +479,7 @@ async function dispatchBotNotification({
             chatId,
             text: messageText,
             photoDataUrl: firstPhoto,
+            replyMarkup,
           });
           await NotificationLog.create({
             event,

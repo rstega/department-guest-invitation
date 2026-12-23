@@ -20,6 +20,7 @@ const { createStaffUser } = require('../services/staffService');
 const { parseFaydaQr } = require('../utils/fayda');
 const { parseMrz } = require('../utils/mrz');
 const { encrypt, decrypt, sanitizePhotoDataUrl } = require('../utils/crypto');
+const { handleTelegramUpdate } = require('../services/telegramBotRunner');
 
 const TEST_MONGO_URI = process.env.TEST_MONGO_URI || 'mongodb://127.0.0.1:27017/gbi_guests_test';
 
@@ -266,9 +267,22 @@ describe('Integration: Better Auth, RBAC, Fayda Verify, Door Request & History',
     expect(postVerify.body.welcome).toBe(true);
     expect(postVerify.body.invitation.departmentId.code).toBe('ENG');
 
-    // Public lookup requires PASS-... and returns trafficColor + validUntil while masking PII
-    const badLookup = await request(app).get('/api/invitations/lookup').query({ phoneNumber: '+251911223344' });
-    expect(badLookup.status).toBe(400);
+    // Public lookup recovers lost pass via phone (09... matches +2519...), name, or Fayda QR while masking PII
+    const shortLookup = await request(app).get('/api/invitations/lookup').query({ query: 'Ab' });
+    expect(shortLookup.status).toBe(400);
+
+    const phoneLookup = await request(app).get('/api/invitations/lookup').query({ query: '0911223344' });
+    expect(phoneLookup.status).toBe(200);
+    expect(phoneLookup.body.guest.passToken).toBe(passToken);
+    expect(phoneLookup.body.guest.phoneNumber).toBeUndefined();
+
+    const nameLookup = await request(app).get('/api/invitations/lookup').query({ query: 'Abebe Bikila' });
+    expect(nameLookup.status).toBe(200);
+    expect(nameLookup.body.guest.passToken).toBe(passToken);
+
+    const faydaLookup = await request(app).get('/api/invitations/lookup').query({ faydaQrText: SAMPLE_FAYDA_QR });
+    expect(faydaLookup.status).toBe(200);
+    expect(faydaLookup.body.guest.passToken).toBe(passToken);
 
     const publicLookup = await request(app).get('/api/invitations/lookup').query({ passToken });
     expect(publicLookup.status).toBe(200);
@@ -430,5 +444,95 @@ describe('Integration: Better Auth, RBAC, Fayda Verify, Door Request & History',
     await secAgent.post('/api/guards/kiosk/lock');
     const meAfterLock = await secAgent.get('/api/me');
     expect(meAfterLock.status).toBe(401);
+  });
+
+  it('handles Telegram bot /start, PASS-XXXXXX stay check, phone contact lookup, and authorized door approval callbacks', async () => {
+    const sentMessages = [];
+    const mockFetch = async (_url, opts) => {
+      sentMessages.push(JSON.parse(opts.body));
+      return { ok: true, json: async () => ({ ok: true, result: { message_id: 1 } }) };
+    };
+
+    // Create an approved guest with phone +251955443322 and a pending door_request for Engineering
+    const leadAgent = await loginAs('+251900000002', 'lead1234');
+    const gateAgent = await loginAs('+251900000003', 'gate1234');
+    await Department.findByIdAndUpdate(engDept._id, { botChatId: '-100999888' });
+
+    const inv = await leadAgent.post('/api/invitations').send({
+      purpose: 'Telegram Pass Test',
+      scheduledDate: new Date().toISOString(),
+      guests: [{ fullName: 'Meron Tilahun', phoneNumber: '+251955443322' }],
+    });
+    const approvedInv = await gateAgent.patch(`/api/invitations/${inv.body._id}/decision`).send({
+      action: 'approve',
+    });
+    const passToken = approvedInv.body.guests[0].passToken;
+
+    // 1. /start PASS-XXXXXX returns green VALID STAY card
+    await handleTelegramUpdate(
+      { message: { chat: { id: 777001 }, text: `/start ${passToken}` } },
+      { token: 'test-token', cfg: { telegramBotUsername: 'GbiGateBot' }, fetchImpl: mockFetch }
+    );
+    expect(sentMessages.at(-1).text).toContain('🟢');
+    expect(sentMessages.at(-1).text).toContain(passToken);
+
+    // 2. Shared phone contact finds the guest's pass
+    await handleTelegramUpdate(
+      { message: { chat: { id: 777002 }, contact: { phone_number: '+251955443322' } } },
+      { token: 'test-token', cfg: { telegramBotUsername: 'GbiGateBot' }, fetchImpl: mockFetch }
+    );
+    expect(sentMessages.at(-1).text).toContain('Meron Tilahun');
+    expect(sentMessages.at(-1).text).toContain(passToken);
+
+    // 2b. Flexible text lookup by name or local phone finds the same pass
+    await handleTelegramUpdate(
+      { message: { chat: { id: 777003 }, text: 'Meron Tilahun' } },
+      { token: 'test-token', cfg: { telegramBotUsername: 'GbiGateBot' }, fetchImpl: mockFetch }
+    );
+    expect(sentMessages.at(-1).text).toContain(passToken);
+
+    await handleTelegramUpdate(
+      { message: { chat: { id: 777004 }, text: '0955443322' } },
+      { token: 'test-token', cfg: { telegramBotUsername: 'GbiGateBot' }, fetchImpl: mockFetch }
+    );
+    expect(sentMessages.at(-1).text).toContain(passToken);
+
+    // 3. Door request approved via authorized Telegram chat callback
+    const secAgent = await loginAs('+251900000004', 'sec12345');
+    const doorReq = await secAgent.post('/api/invitations/door-request').send({
+      departmentId: String(engDept._id),
+      purpose: 'Urgent Telegram Callback Test',
+      guest: { fullName: 'Kebede Desta', phoneNumber: '+251944332211' },
+    });
+
+    // Unauthorized chat blocked
+    const unauth = await handleTelegramUpdate(
+      {
+        callback_query: {
+          id: 'cq-1',
+          from: { id: 1, first_name: 'Stranger' },
+          message: { chat: { id: 999999 } },
+          data: `door_approve:${doorReq.body._id}`,
+        },
+      },
+      { token: 'test-token', cfg: { telegramDefaultChatId: '-100111' }, fetchImpl: mockFetch }
+    );
+    expect(unauth.unauthorized).toBe(true);
+
+    // Authorized department chat approves
+    const authCb = await handleTelegramUpdate(
+      {
+        callback_query: {
+          id: 'cq-2',
+          from: { id: 2, first_name: 'EngLead' },
+          message: { chat: { id: -100999888 } },
+          data: `door_approve:${doorReq.body._id}`,
+        },
+      },
+      { token: 'test-token', cfg: { telegramDefaultChatId: '-100111' }, fetchImpl: mockFetch }
+    );
+    expect(authCb.action).toBe('approve');
+    const updatedDoor = await Invitation.findById(doorReq.body._id).lean();
+    expect(updatedDoor.status).toBe('approved');
   });
 });

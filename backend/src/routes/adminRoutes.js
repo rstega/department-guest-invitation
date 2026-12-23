@@ -21,6 +21,7 @@ const {
   updateBotConfig,
   dispatchBotNotification,
 } = require('../services/botService');
+const { syncTelegramBotIdentity, startTelegramPolling } = require('../services/telegramBotRunner');
 const { recordAudit } = require('../services/auditService');
 const { AppError } = require('../utils/errors');
 
@@ -67,6 +68,7 @@ const botUpdateSchema = z.object({
   telegramBotToken: z.string().optional(),
   clearTelegramBotToken: z.boolean().optional(),
   telegramDefaultChatId: z.string().max(80).optional(),
+  telegramPollingEnabled: z.boolean().optional(),
   webhookEnabled: z.boolean().optional(),
   webhookUrl: z.string().max(400).optional(),
   webhookSecret: z.string().optional(),
@@ -422,7 +424,12 @@ function createAdminRoutes({ getDb, getAuth, requireAuth }) {
   router.put('/admin/bot', requireAuth, requirePermission('bot', 'configure'), async (req, res, next) => {
     try {
       const updates = botUpdateSchema.parse(req.body);
-      const config = await updateBotConfig(updates);
+      let config = await updateBotConfig(updates);
+      if (updates.telegramBotToken && updates.telegramBotToken.trim()) {
+        await syncTelegramBotIdentity(updates.telegramBotToken.trim());
+        config = await getSanitizedBotConfig();
+      }
+      void startTelegramPolling();
       await recordAudit({
         user: req.user,
         action: 'bot_configured',

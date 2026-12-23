@@ -10,7 +10,9 @@ const { encrypt, sanitizePhotoDataUrl } = require('../utils/crypto');
 const { parseFaydaQr } = require('../utils/fayda');
 const { parseMrz } = require('../utils/mrz');
 const { recordAudit } = require('../services/auditService');
-const { dispatchBotNotification, dispatchGuestStayPass, buildGuestStayMessage } = require('../services/botService');
+const { dispatchBotNotification, dispatchGuestStayPass } = require('../services/botService');
+const { computeDefaultValidUntil, computeClearanceVerdict } = require('../utils/verdict');
+const { findBestMatchingGuest, escapeRegex } = require('../utils/guestSearch');
 const { AppError } = require('../utils/errors');
 
 const optStr = (max = 64) =>
@@ -75,6 +77,7 @@ const decisionSchema = z.object({
 });
 
 const verifySchema = z.object({
+  query: z.string().trim().max(140).optional().default(''),
   passToken: z.string().trim().max(40).optional().default(''),
   phoneNumber: z.string().trim().max(32).optional().default(''),
   idNumber: z.string().trim().max(64).optional().default(''),
@@ -83,10 +86,6 @@ const verifySchema = z.object({
   mrzText: z.string().max(4000).optional().default(''),
   scannedProfile: guestInputSchema.partial().optional().nullable(),
 });
-
-function escapeRegex(value) {
-  return String(value).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-}
 
 async function attachGuests(invitations) {
   const list = Array.isArray(invitations) ? invitations : [invitations];
@@ -126,89 +125,6 @@ function normalizeGuestDocs(guests, invitationId) {
       rawCredentialEncrypted: g.rawCredential ? encrypt(g.rawCredential) : '',
     };
   });
-}
-
-function computeDefaultValidUntil(scheduledDate, stayHours) {
-  const base = Math.max(Date.now(), scheduledDate ? new Date(scheduledDate).getTime() : Date.now());
-  const hours = stayHours || 12;
-  return new Date(base + hours * 3600 * 1000);
-}
-
-function computeClearanceVerdict(guest, invitation) {
-  if (!guest || !invitation) {
-    return {
-      clearance: 'NOT_FOUND',
-      trafficColor: 'red',
-      stayStatus: 'NOT_FOUND',
-      welcome: false,
-      headline: 'NO ACTIVE INVITATION FOUND',
-      detail: 'Visitor is not on an approved list. You may submit a Door Entry Request to their destination department.',
-    };
-  }
-  if (invitation.status === 'rejected') {
-    return {
-      clearance: 'DENIED',
-      trafficColor: 'red',
-      stayStatus: 'DENIED',
-      welcome: false,
-      headline: 'NOT WELCOME — ENTRY DENIED',
-      detail: invitation.gatekeeperFeedback || 'This request was rejected. Do not admit to the premise.',
-    };
-  }
-  if (invitation.status === 'sent_back') {
-    return {
-      clearance: 'SENT_BACK',
-      trafficColor: 'yellow',
-      stayStatus: 'SENT_BACK',
-      welcome: false,
-      headline: 'NOT CLEARED — SENT BACK TO DEPARTMENT',
-      detail: invitation.gatekeeperFeedback || 'Waiting on the inviting department to revise and resubmit.',
-    };
-  }
-  if (invitation.status === 'pending') {
-    return {
-      clearance: 'PENDING',
-      trafficColor: 'yellow',
-      stayStatus: 'PENDING',
-      welcome: false,
-      headline: 'PENDING APPROVAL — HOLD AT GATE',
-      detail: 'Invitation or door request is still awaiting approval before premise entry.',
-    };
-  }
-
-  const now = Date.now();
-  const validUntilMs = invitation.validUntil ? new Date(invitation.validUntil).getTime() : null;
-  if (validUntilMs && now > validUntilMs) {
-    return {
-      clearance: 'EXPIRED',
-      trafficColor: 'red',
-      stayStatus: 'EXPIRED',
-      welcome: false,
-      headline: 'STAY EXPIRED — NOT VALID',
-      detail: `Stay validity ended on ${new Date(validUntilMs).toLocaleString()}.`,
-    };
-  }
-
-  const expiringSoon = Boolean(validUntilMs && validUntilMs - now <= 30 * 60 * 1000);
-  if (guest.checkedIn) {
-    return {
-      clearance: 'ALREADY_CHECKED_IN',
-      trafficColor: expiringSoon ? 'yellow' : 'green',
-      stayStatus: expiringSoon ? 'EXPIRING_SOON' : 'VALID',
-      welcome: false,
-      headline: expiringSoon ? 'VALID STAY — EXPIRING SOON' : 'VALID STAY — CHECKED IN ON PREMISE',
-      detail: `Checked in at ${guest.checkedInAt ? new Date(guest.checkedInAt).toLocaleTimeString() : 'gate'}.`,
-    };
-  }
-
-  return {
-    clearance: 'WELCOME',
-    trafficColor: expiringSoon ? 'yellow' : 'green',
-    stayStatus: expiringSoon ? 'EXPIRING_SOON' : 'VALID',
-    welcome: true,
-    headline: 'WELCOME TO PREMISE — CLEARED FOR ENTRY',
-    detail: `Authorized to proceed to ${invitation.departmentId?.name || 'assigned department'}.`,
-  };
 }
 
 function createInvitationRoutes({ requireAuth, lookupLimiter }) {
@@ -640,47 +556,23 @@ function createInvitationRoutes({ requireAuth, lookupLimiter }) {
         const phone = data.phoneNumber;
         const idNum = scanned?.idNumber || data.idNumber;
         const nameQuery = scanned?.fullName || data.fullName;
+        const freeQuery = data.query;
 
-        const orFilters = [];
-        if (token) orFilters.push({ passToken: token });
-        if (phone) orFilters.push({ phoneNumber: phone });
-        if (idNum) orFilters.push({ idNumber: new RegExp(`^${escapeRegex(idNum)}$`, 'i') });
-        if (orFilters.length === 0 && nameQuery) {
-          orFilters.push({ fullName: new RegExp(`^${escapeRegex(nameQuery)}$`, 'i') });
-        }
-
-        if (orFilters.length === 0) {
+        if (!token && !phone && !idNum && !nameQuery && !freeQuery) {
           throw new AppError({
             statusCode: 400,
             code: 'QUERY_REQUIRED',
-            message: 'Scan a Fayda QR / Passport or enter a Pass Code, Phone Number, or ID Number.',
+            message: 'Scan a Fayda QR / Passport or enter a Pass Code, Phone Number, Name, or ID Number.',
           });
         }
 
-        const candidates = await GuestMember.find({ $or: orFilters }).sort({ createdAt: -1 }).limit(10).lean();
-        let matchedGuest = candidates[0] || null;
-        let matchedInvitation = null;
-
-        if (candidates.length > 0) {
-          const invIds = candidates.map((c) => c.invitation);
-          const invs = await Invitation.find({ _id: { $in: invIds } })
-            .populate('departmentId', 'name code building floor')
-            .lean();
-          const invMap = new Map(invs.map((inv) => [String(inv._id), inv]));
-
-          // Prefer an approved, not-yet-checked-in invitation if multiple exist
-          for (const c of candidates) {
-            const inv = invMap.get(String(c.invitation));
-            if (inv?.status === 'approved' && !c.checkedIn) {
-              matchedGuest = c;
-              matchedInvitation = inv;
-              break;
-            }
-          }
-          if (!matchedInvitation && matchedGuest) {
-            matchedInvitation = invMap.get(String(matchedGuest.invitation)) || null;
-          }
-        }
+        const { guest: matchedGuest, invitation: matchedInvitation } = await findBestMatchingGuest({
+          passToken: token,
+          phoneNumber: phone,
+          idNumber: idNum,
+          fullName: nameQuery,
+          query: freeQuery,
+        });
 
         const verdict = computeClearanceVerdict(matchedGuest, matchedInvitation);
         const mergedProfile = {
@@ -846,39 +738,72 @@ function createInvitationRoutes({ requireAuth, lookupLimiter }) {
     }
   );
 
-  // 8. Public Pass Lookup (privacy-hardened: no unauthenticated PII leakage)
+  // 8. Public Pass Lookup & Recovery (supports PASS-..., Phone, Name, ID/Passport/FIN, Fayda QR, MRZ)
   async function handlePassLookup(req, res, next) {
     try {
-      const raw = String(req.query.passToken || req.query.phoneNumber || req.query.query || '').trim();
-      if (!raw) {
+      const passToken = String(req.query.passToken || '').trim();
+      const phoneNumber = String(req.query.phoneNumber || '').trim();
+      const idNumber = String(req.query.idNumber || '').trim();
+      const fullName = String(req.query.fullName || '').trim();
+      const rawQuery = String(req.query.query || '').trim();
+      const faydaQrText = String(req.query.faydaQrText || '').trim();
+      const mrzText = String(req.query.mrzText || '').trim();
+
+      let parsedId = idNumber;
+      let parsedName = fullName;
+
+      if (faydaQrText) {
+        const parsed = parseFaydaQr(faydaQrText);
+        if (!parsed) {
+          throw new AppError({ statusCode: 400, code: 'INVALID_FAYDA', message: 'Could not decode Fayda QR.' });
+        }
+        parsedId = parsed.fin || parsedId;
+        parsedName = parsed.name || parsedName;
+      } else if (mrzText) {
+        const parsed = parseMrz(mrzText);
+        if (!parsed) {
+          throw new AppError({ statusCode: 400, code: 'INVALID_MRZ', message: 'Could not parse passport MRZ.' });
+        }
+        parsedId = parsed.documentNumber || parsedId;
+        parsedName = parsed.fullName || parsedName;
+      }
+
+      const combined = passToken || phoneNumber || parsedId || parsedName || rawQuery;
+      if (!combined) {
         throw new AppError({
           statusCode: 400,
           code: 'QUERY_REQUIRED',
-          message: 'Provide your PASS-... code to verify entry status.',
+          message: 'Enter your PASS-... ID, phone number, full name, or scan Fayda QR / Passport.',
         });
       }
 
-      const isPassCode = /^PASS-[A-Z0-9]+$/i.test(raw);
-      if (!isPassCode) {
+      if (!passToken && !phoneNumber && !parsedId && (rawQuery || parsedName).length < 3) {
         throw new AppError({
           statusCode: 400,
-          code: 'PASS_CODE_REQUIRED',
-          message: 'For visitor privacy, public lookup requires an issued PASS-... code. Staff can sign in for full ID/phone lookup.',
+          code: 'QUERY_TOO_SHORT',
+          message: 'Please enter at least 3 characters to search by name or ID.',
         });
       }
 
-      const guest = await GuestMember.findOne({ passToken: raw.toUpperCase() }).lean();
-      if (!guest) {
-        throw new AppError({ statusCode: 404, code: 'NOT_FOUND', message: 'No pass found for that code.' });
-      }
+      const { guest, invitation } = await findBestMatchingGuest({
+        passToken,
+        phoneNumber,
+        idNumber: parsedId,
+        fullName: parsedName,
+        query: rawQuery,
+      });
 
-      const invitation = await Invitation.findById(guest.invitation)
-        .populate('departmentId', 'name code building floor')
-        .lean();
+      if (!guest) {
+        throw new AppError({
+          statusCode: 404,
+          code: 'NOT_FOUND',
+          message: 'No guest pass found matching that Stay ID, phone number, name, or ID.',
+        });
+      }
 
       const verdict = computeClearanceVerdict(guest, invitation);
 
-      // Mask full name slightly for public lookup (e.g., "Abebe K.")
+      // Mask full name slightly for public lookup (e.g., "Abebe B.") while returning Stay ID & status
       const nameParts = guest.fullName.split(/\s+/).filter(Boolean);
       const maskedName =
         nameParts.length > 1

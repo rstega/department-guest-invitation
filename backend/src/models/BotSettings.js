@@ -13,6 +13,18 @@ const botSettingsSchema = new mongoose.Schema(
     notifyOnDoorRequest: { type: Boolean, default: true },
     notifyOnInvitationCreated: { type: Boolean, default: false },
     notifyOnDecision: { type: Boolean, default: true },
+    smsEnabled: { type: Boolean, default: false },
+    smsProvider: {
+      type: String,
+      enum: ['webhook', 'afromessage', 'twilio'],
+      default: 'webhook',
+    },
+    smsApiUrl: { type: String, default: '', trim: true },
+    smsApiKeyEncrypted: { type: String, default: '' },
+    smsSenderId: { type: String, default: 'GBI-GATE', trim: true },
+    notifyGuestSmsOnApproval: { type: Boolean, default: true },
+    notifyGuestSmsOnCheckIn: { type: Boolean, default: true },
+    notifyGuestTelegramOnCheckIn: { type: Boolean, default: true },
   },
   { timestamps: true }
 );

@@ -30,6 +30,7 @@ const invitationSchema = new mongoose.Schema(
     groupName: { type: String, default: '', trim: true },
     purpose: { type: String, required: true, trim: true },
     scheduledDate: { type: Date, required: true, index: true },
+    validUntil: { type: Date, default: null, index: true },
     status: {
       type: String,
       enum: ['pending', 'approved', 'sent_back', 'rejected'],

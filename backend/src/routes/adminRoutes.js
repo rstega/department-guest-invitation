@@ -75,6 +75,15 @@ const botUpdateSchema = z.object({
   notifyOnDoorRequest: z.boolean().optional(),
   notifyOnInvitationCreated: z.boolean().optional(),
   notifyOnDecision: z.boolean().optional(),
+  smsEnabled: z.boolean().optional(),
+  smsProvider: z.enum(['webhook', 'afromessage', 'twilio']).optional(),
+  smsApiUrl: z.string().max(400).optional(),
+  smsApiKey: z.string().optional(),
+  clearSmsApiKey: z.boolean().optional(),
+  smsSenderId: z.string().max(32).optional(),
+  notifyGuestSmsOnApproval: z.boolean().optional(),
+  notifyGuestSmsOnCheckIn: z.boolean().optional(),
+  notifyGuestTelegramOnCheckIn: z.boolean().optional(),
 });
 
 function createAdminRoutes({ getDb, getAuth, requireAuth }) {

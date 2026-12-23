@@ -10,7 +10,7 @@ const { encrypt, sanitizePhotoDataUrl } = require('../utils/crypto');
 const { parseFaydaQr } = require('../utils/fayda');
 const { parseMrz } = require('../utils/mrz');
 const { recordAudit } = require('../services/auditService');
-const { dispatchBotNotification } = require('../services/botService');
+const { dispatchBotNotification, dispatchGuestStayPass, buildGuestStayMessage } = require('../services/botService');
 const { AppError } = require('../utils/errors');
 
 const optStr = (max = 64) =>
@@ -25,6 +25,7 @@ const optStr = (max = 64) =>
 const guestInputSchema = z.object({
   fullName: z.string().trim().min(2, 'Guest full name is required').max(140),
   phoneNumber: optStr(32),
+  telegramChatId: optStr(64),
   idType: z.enum(['manual', 'fayda', 'passport', 'national_id']).optional().default('manual'),
   idNumber: optStr(64),
   dateOfBirth: optStr(32),
@@ -54,18 +55,23 @@ const invitationInputSchema = z.object({
   groupName: z.string().trim().max(120).optional().default(''),
   purpose: z.string().trim().min(2, 'Purpose of visit is required').max(300),
   scheduledDate: z.string().min(1, 'Scheduled date & time is required'),
+  stayHours: z.coerce.number().min(1).max(720).optional(),
+  validUntil: z.string().optional(),
   guests: z.array(guestInputSchema).min(1, 'At least one guest is required').max(50),
 });
 
 const doorRequestSchema = z.object({
   departmentId: z.string().trim().min(1, 'Target department is required'),
   purpose: z.string().trim().min(2, 'Purpose of visit is required').max(300),
+  stayHours: z.coerce.number().min(1).max(720).optional(),
   guest: guestInputSchema,
 });
 
 const decisionSchema = z.object({
   action: z.enum(['approve', 'send_back', 'reject']),
   feedback: z.string().trim().max(400).optional().default(''),
+  stayHours: z.coerce.number().min(1).max(720).optional(),
+  validUntil: z.string().optional(),
 });
 
 const verifySchema = z.object({
@@ -109,6 +115,7 @@ function normalizeGuestDocs(guests, invitationId) {
       invitation: invitationId,
       fullName: g.fullName.trim(),
       phoneNumber: (g.phoneNumber || '').trim(),
+      telegramChatId: (g.telegramChatId || '').trim(),
       idType: g.idType || 'manual',
       idNumber: (g.idNumber || '').trim(),
       dateOfBirth: (g.dateOfBirth || '').trim(),
@@ -121,10 +128,18 @@ function normalizeGuestDocs(guests, invitationId) {
   });
 }
 
+function computeDefaultValidUntil(scheduledDate, stayHours) {
+  const base = Math.max(Date.now(), scheduledDate ? new Date(scheduledDate).getTime() : Date.now());
+  const hours = stayHours || 12;
+  return new Date(base + hours * 3600 * 1000);
+}
+
 function computeClearanceVerdict(guest, invitation) {
   if (!guest || !invitation) {
     return {
       clearance: 'NOT_FOUND',
+      trafficColor: 'red',
+      stayStatus: 'NOT_FOUND',
       welcome: false,
       headline: 'NO ACTIVE INVITATION FOUND',
       detail: 'Visitor is not on an approved list. You may submit a Door Entry Request to their destination department.',
@@ -133,6 +148,8 @@ function computeClearanceVerdict(guest, invitation) {
   if (invitation.status === 'rejected') {
     return {
       clearance: 'DENIED',
+      trafficColor: 'red',
+      stayStatus: 'DENIED',
       welcome: false,
       headline: 'NOT WELCOME — ENTRY DENIED',
       detail: invitation.gatekeeperFeedback || 'This request was rejected. Do not admit to the premise.',
@@ -141,6 +158,8 @@ function computeClearanceVerdict(guest, invitation) {
   if (invitation.status === 'sent_back') {
     return {
       clearance: 'SENT_BACK',
+      trafficColor: 'yellow',
+      stayStatus: 'SENT_BACK',
       welcome: false,
       headline: 'NOT CLEARED — SENT BACK TO DEPARTMENT',
       detail: invitation.gatekeeperFeedback || 'Waiting on the inviting department to revise and resubmit.',
@@ -149,21 +168,43 @@ function computeClearanceVerdict(guest, invitation) {
   if (invitation.status === 'pending') {
     return {
       clearance: 'PENDING',
+      trafficColor: 'yellow',
+      stayStatus: 'PENDING',
       welcome: false,
       headline: 'PENDING APPROVAL — HOLD AT GATE',
       detail: 'Invitation or door request is still awaiting approval before premise entry.',
     };
   }
+
+  const now = Date.now();
+  const validUntilMs = invitation.validUntil ? new Date(invitation.validUntil).getTime() : null;
+  if (validUntilMs && now > validUntilMs) {
+    return {
+      clearance: 'EXPIRED',
+      trafficColor: 'red',
+      stayStatus: 'EXPIRED',
+      welcome: false,
+      headline: 'STAY EXPIRED — NOT VALID',
+      detail: `Stay validity ended on ${new Date(validUntilMs).toLocaleString()}.`,
+    };
+  }
+
+  const expiringSoon = Boolean(validUntilMs && validUntilMs - now <= 30 * 60 * 1000);
   if (guest.checkedIn) {
     return {
       clearance: 'ALREADY_CHECKED_IN',
+      trafficColor: expiringSoon ? 'yellow' : 'green',
+      stayStatus: expiringSoon ? 'EXPIRING_SOON' : 'VALID',
       welcome: false,
-      headline: 'ALREADY CHECKED IN',
-      detail: `Already admitted at ${guest.checkedInAt ? new Date(guest.checkedInAt).toLocaleTimeString() : 'gate'}.`,
+      headline: expiringSoon ? 'VALID STAY — EXPIRING SOON' : 'VALID STAY — CHECKED IN ON PREMISE',
+      detail: `Checked in at ${guest.checkedInAt ? new Date(guest.checkedInAt).toLocaleTimeString() : 'gate'}.`,
     };
   }
+
   return {
     clearance: 'WELCOME',
+    trafficColor: expiringSoon ? 'yellow' : 'green',
+    stayStatus: expiringSoon ? 'EXPIRING_SOON' : 'VALID',
     welcome: true,
     headline: 'WELCOME TO PREMISE — CLEARED FOR ENTRY',
     detail: `Authorized to proceed to ${invitation.departmentId?.name || 'assigned department'}.`,
@@ -263,6 +304,11 @@ function createInvitationRoutes({ requireAuth, lookupLimiter }) {
           groupName: resolvedType === 'group' ? data.groupName : '',
           purpose: data.purpose,
           scheduledDate: new Date(data.scheduledDate),
+          validUntil: data.validUntil
+            ? new Date(data.validUntil)
+            : data.stayHours
+              ? computeDefaultValidUntil(data.scheduledDate, data.stayHours)
+              : null,
           status: 'pending',
           gatekeeperFeedback: '',
         });
@@ -323,6 +369,7 @@ function createInvitationRoutes({ requireAuth, lookupLimiter }) {
           groupName: '',
           purpose: data.purpose,
           scheduledDate: new Date(),
+          validUntil: data.stayHours ? computeDefaultValidUntil(new Date(), data.stayHours) : null,
           status: 'pending',
           gatekeeperFeedback: '',
         });
@@ -427,7 +474,7 @@ function createInvitationRoutes({ requireAuth, lookupLimiter }) {
   // 5. PATCH /api/invitations/:id/decision (Approve / Send Back / Reject)
   router.patch('/invitations/:id/decision', requireAuth, async (req, res, next) => {
     try {
-      const { action, feedback } = decisionSchema.parse(req.body);
+      const { action, feedback, stayHours, validUntil } = decisionSchema.parse(req.body);
 
       const actionPermissionMap = {
         approve: 'approve',
@@ -468,6 +515,9 @@ function createInvitationRoutes({ requireAuth, lookupLimiter }) {
       if (action === 'approve') {
         invitation.status = 'approved';
         invitation.gatekeeperFeedback = feedback;
+        invitation.validUntil = validUntil
+          ? new Date(validUntil)
+          : invitation.validUntil || computeDefaultValidUntil(invitation.scheduledDate, stayHours);
         const guests = await GuestMember.find({ invitation: invitation._id });
         for (const guest of guests) {
           if (!guest.passToken) {
@@ -515,6 +565,17 @@ function createInvitationRoutes({ requireAuth, lookupLimiter }) {
         actor: req.user,
         note: feedback,
       });
+
+      if (action === 'approve') {
+        for (const g of enriched.guests || []) {
+          void dispatchGuestStayPass({
+            event: 'approved',
+            guest: g,
+            invitation: enriched,
+            department: enriched.departmentId,
+          });
+        }
+      }
 
       res.json(enriched);
     } catch (err) {
@@ -701,6 +762,14 @@ function createInvitationRoutes({ requireAuth, lookupLimiter }) {
           });
         }
 
+        if (invitation.validUntil && Date.now() > new Date(invitation.validUntil).getTime()) {
+          throw new AppError({
+            statusCode: 400,
+            code: 'STAY_EXPIRED',
+            message: `ACCESS DENIED: Stay pass expired on ${new Date(invitation.validUntil).toLocaleString()}`,
+          });
+        }
+
         if (guest.checkedIn) {
           const deptName = invitation.departmentId?.name || 'assigned department';
           throw new AppError({
@@ -708,6 +777,14 @@ function createInvitationRoutes({ requireAuth, lookupLimiter }) {
             code: 'ALREADY_CHECKED_IN',
             message: `${guest.fullName} is already checked in for ${deptName}.`,
           });
+        }
+
+        if (!guest.passToken) {
+          guest.passToken = `PASS-${crypto.randomBytes(3).toString('hex').toUpperCase()}`;
+        }
+        if (!invitation.validUntil) {
+          invitation.validUntil = computeDefaultValidUntil(invitation.scheduledDate, 12);
+          await invitation.save();
         }
 
         const safePhoto = sanitizePhotoDataUrl(scannedPhotoDataUrl);
@@ -730,7 +807,7 @@ function createInvitationRoutes({ requireAuth, lookupLimiter }) {
           invitationId: invitation._id,
           user: req.user,
           action: 'checked_in',
-          details: `${guest.fullName} checked in -> ${deptName}`,
+          details: `${guest.fullName} checked in -> ${deptName} (Stay ID: ${guest.passToken})`,
         });
 
         const botResult = await dispatchBotNotification({
@@ -742,6 +819,13 @@ function createInvitationRoutes({ requireAuth, lookupLimiter }) {
           note: location ? `Directed to ${location}` : '',
         });
 
+        const stayDelivery = await dispatchGuestStayPass({
+          event: 'checked_in',
+          guest,
+          invitation,
+          department: dept,
+        });
+
         res.json({
           message: `WELCOME: Direct ${guest.fullName} to ${deptName}${deptCode}${location ? ` [${location}]` : ''}`,
           department: dept,
@@ -749,6 +833,12 @@ function createInvitationRoutes({ requireAuth, lookupLimiter }) {
           invitation,
           guest,
           botNotification: botResult,
+          stayPass: {
+            passToken: guest.passToken,
+            approvedAt: invitation.reviewedAt || invitation.scheduledDate,
+            validUntil: invitation.validUntil,
+            ...stayDelivery,
+          },
         });
       } catch (err) {
         next(err);
@@ -797,8 +887,11 @@ function createInvitationRoutes({ requireAuth, lookupLimiter }) {
 
       res.json({
         clearance: verdict.clearance,
+        trafficColor: verdict.trafficColor,
+        stayStatus: verdict.stayStatus,
         welcome: verdict.welcome,
         headline: verdict.headline,
+        detail: verdict.detail,
         guest: {
           fullName: maskedName,
           passToken: guest.passToken,
@@ -808,7 +901,10 @@ function createInvitationRoutes({ requireAuth, lookupLimiter }) {
         invitation: invitation
           ? {
               status: invitation.status,
+              purpose: invitation.purpose,
               scheduledDate: invitation.scheduledDate,
+              approvedAt: invitation.reviewedAt || invitation.createdAt,
+              validUntil: invitation.validUntil,
               departmentId: invitation.departmentId,
             }
           : null,
@@ -820,6 +916,53 @@ function createInvitationRoutes({ requireAuth, lookupLimiter }) {
 
   router.get('/invitations/lookup', lookupLimiter, handlePassLookup);
   router.get('/invitations/pass', lookupLimiter, handlePassLookup);
+
+  // 9. POST /api/invitations/stay-pass/resend (Staff manually re-sends Stay ID via SMS / Telegram)
+  router.post(
+    '/invitations/stay-pass/resend',
+    requireAuth,
+    requireAnyPermission([
+      ['gate', 'verify'],
+      ['gate', 'checkin'],
+      ['invitation', 'approve'],
+    ]),
+    async (req, res, next) => {
+      try {
+        const { guestId, phoneNumber, telegramChatId } = req.body || {};
+        const guest = await GuestMember.findById(guestId);
+        if (!guest) {
+          throw new AppError({ statusCode: 404, code: 'NOT_FOUND', message: 'Guest not found' });
+        }
+        const invitation = await Invitation.findById(guest.invitation)
+          .populate('departmentId', 'name code building floor')
+          .lean();
+        if (!invitation || invitation.status !== 'approved') {
+          throw new AppError({
+            statusCode: 400,
+            code: 'NOT_APPROVED',
+            message: 'Stay Pass can only be sent for approved invitations.',
+          });
+        }
+        if (phoneNumber) guest.phoneNumber = String(phoneNumber).trim();
+        if (telegramChatId) guest.telegramChatId = String(telegramChatId).trim();
+        if (!guest.passToken) {
+          guest.passToken = `PASS-${crypto.randomBytes(3).toString('hex').toUpperCase()}`;
+        }
+        await guest.save();
+
+        const delivery = await dispatchGuestStayPass({
+          event: 'approved',
+          guest,
+          invitation,
+          department: invitation.departmentId,
+          forceSms: Boolean(guest.phoneNumber),
+        });
+        res.json({ guest, delivery });
+      } catch (err) {
+        next(err);
+      }
+    }
+  );
 
   return router;
 }

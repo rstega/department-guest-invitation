@@ -1,6 +1,6 @@
 const BotSettings = require('../models/BotSettings');
 const NotificationLog = require('../models/NotificationLog');
-const { env } = require('../config/env');
+const { env, allowedOrigins } = require('../config/env');
 const { decrypt, encrypt, maskSecret, signWebhookPayload } = require('../utils/crypto');
 
 function escapeHtml(str) {
@@ -10,12 +10,11 @@ function escapeHtml(str) {
     .replace(/>/g, '&gt;');
 }
 
-function isSafeWebhookUrl(rawUrl) {
+function isSafeHttpUrl(rawUrl) {
   try {
     const parsed = new URL(rawUrl);
     if (!['https:', 'http:'].includes(parsed.protocol)) return false;
     const host = parsed.hostname.toLowerCase();
-    // Block cloud metadata endpoints & obvious SSRF targets
     if (host === '169.254.169.254' || host === 'metadata.google.internal') return false;
     return true;
   } catch {
@@ -43,6 +42,15 @@ async function getEffectiveBotConfig() {
     }
   }
 
+  let smsApiKey = env.SMS_API_KEY || '';
+  if (doc?.smsApiKeyEncrypted) {
+    try {
+      smsApiKey = decrypt(doc.smsApiKeyEncrypted) || '';
+    } catch {
+      smsApiKey = '';
+    }
+  }
+
   return {
     telegramEnabled: doc ? Boolean(doc.telegramEnabled) : Boolean(telegramToken),
     telegramBotToken: telegramToken,
@@ -54,6 +62,14 @@ async function getEffectiveBotConfig() {
     notifyOnDoorRequest: doc ? Boolean(doc.notifyOnDoorRequest) : true,
     notifyOnInvitationCreated: doc ? Boolean(doc.notifyOnInvitationCreated) : false,
     notifyOnDecision: doc ? Boolean(doc.notifyOnDecision) : true,
+    smsEnabled: doc ? Boolean(doc.smsEnabled) : Boolean(env.SMS_API_URL),
+    smsProvider: doc?.smsProvider || 'webhook',
+    smsApiUrl: doc?.smsApiUrl || env.SMS_API_URL || '',
+    smsApiKey,
+    smsSenderId: doc?.smsSenderId || env.SMS_SENDER_ID || 'GBI-GATE',
+    notifyGuestSmsOnApproval: doc ? Boolean(doc.notifyGuestSmsOnApproval) : true,
+    notifyGuestSmsOnCheckIn: doc ? Boolean(doc.notifyGuestSmsOnCheckIn) : true,
+    notifyGuestTelegramOnCheckIn: doc ? Boolean(doc.notifyGuestTelegramOnCheckIn) : true,
   };
 }
 
@@ -71,6 +87,15 @@ async function getSanitizedBotConfig() {
     notifyOnDoorRequest: cfg.notifyOnDoorRequest,
     notifyOnInvitationCreated: cfg.notifyOnInvitationCreated,
     notifyOnDecision: cfg.notifyOnDecision,
+    smsEnabled: cfg.smsEnabled,
+    smsProvider: cfg.smsProvider,
+    smsApiUrl: cfg.smsApiUrl,
+    hasSmsApiKey: Boolean(cfg.smsApiKey),
+    smsApiKeyMasked: maskSecret(cfg.smsApiKey),
+    smsSenderId: cfg.smsSenderId,
+    notifyGuestSmsOnApproval: cfg.notifyGuestSmsOnApproval,
+    notifyGuestSmsOnCheckIn: cfg.notifyGuestSmsOnCheckIn,
+    notifyGuestTelegramOnCheckIn: cfg.notifyGuestTelegramOnCheckIn,
   };
 }
 
@@ -81,32 +106,52 @@ async function updateBotConfig(updates) {
   if (typeof updates.telegramBotToken === 'string' && updates.telegramBotToken.trim()) {
     existing.telegramBotTokenEncrypted = encrypt(updates.telegramBotToken.trim());
   }
-  if (updates.clearTelegramBotToken) {
-    existing.telegramBotTokenEncrypted = '';
-  }
+  if (updates.clearTelegramBotToken) existing.telegramBotTokenEncrypted = '';
   if (typeof updates.telegramDefaultChatId === 'string') {
     existing.telegramDefaultChatId = updates.telegramDefaultChatId.trim();
   }
+
   if (typeof updates.webhookEnabled === 'boolean') existing.webhookEnabled = updates.webhookEnabled;
   if (typeof updates.webhookUrl === 'string') {
     const url = updates.webhookUrl.trim();
-    if (url && !isSafeWebhookUrl(url)) {
-      throw new Error('Invalid or disallowed webhook URL');
-    }
+    if (url && !isSafeHttpUrl(url)) throw new Error('Invalid or disallowed webhook URL');
     existing.webhookUrl = url;
   }
   if (typeof updates.webhookSecret === 'string' && updates.webhookSecret.trim()) {
     existing.webhookSecretEncrypted = encrypt(updates.webhookSecret.trim());
   }
-  if (updates.clearWebhookSecret) {
-    existing.webhookSecretEncrypted = '';
-  }
+  if (updates.clearWebhookSecret) existing.webhookSecretEncrypted = '';
+
   if (typeof updates.notifyOnArrival === 'boolean') existing.notifyOnArrival = updates.notifyOnArrival;
   if (typeof updates.notifyOnDoorRequest === 'boolean') existing.notifyOnDoorRequest = updates.notifyOnDoorRequest;
   if (typeof updates.notifyOnInvitationCreated === 'boolean') {
     existing.notifyOnInvitationCreated = updates.notifyOnInvitationCreated;
   }
   if (typeof updates.notifyOnDecision === 'boolean') existing.notifyOnDecision = updates.notifyOnDecision;
+
+  if (typeof updates.smsEnabled === 'boolean') existing.smsEnabled = updates.smsEnabled;
+  if (updates.smsProvider && ['webhook', 'afromessage', 'twilio'].includes(updates.smsProvider)) {
+    existing.smsProvider = updates.smsProvider;
+  }
+  if (typeof updates.smsApiUrl === 'string') {
+    const url = updates.smsApiUrl.trim();
+    if (url && !isSafeHttpUrl(url)) throw new Error('Invalid or disallowed SMS API URL');
+    existing.smsApiUrl = url;
+  }
+  if (typeof updates.smsApiKey === 'string' && updates.smsApiKey.trim()) {
+    existing.smsApiKeyEncrypted = encrypt(updates.smsApiKey.trim());
+  }
+  if (updates.clearSmsApiKey) existing.smsApiKeyEncrypted = '';
+  if (typeof updates.smsSenderId === 'string') existing.smsSenderId = updates.smsSenderId.trim();
+  if (typeof updates.notifyGuestSmsOnApproval === 'boolean') {
+    existing.notifyGuestSmsOnApproval = updates.notifyGuestSmsOnApproval;
+  }
+  if (typeof updates.notifyGuestSmsOnCheckIn === 'boolean') {
+    existing.notifyGuestSmsOnCheckIn = updates.notifyGuestSmsOnCheckIn;
+  }
+  if (typeof updates.notifyGuestTelegramOnCheckIn === 'boolean') {
+    existing.notifyGuestTelegramOnCheckIn = updates.notifyGuestTelegramOnCheckIn;
+  }
 
   await existing.save();
   return getSanitizedBotConfig();
@@ -127,8 +172,9 @@ function buildTelegramMessage({ event, invitation, guests = [], department, acto
 
   const guestLines = (guests || []).slice(0, 5).map((g) => {
     const idTag = g.idNumber ? ` | ID: ${escapeHtml(g.idNumber)}` : '';
+    const passTag = g.passToken ? ` | Stay ID: <code>${escapeHtml(g.passToken)}</code>` : '';
     const srcTag = g.idType && g.idType !== 'manual' ? ` [${escapeHtml(g.idType.toUpperCase())}]` : '';
-    return `• <b>${escapeHtml(g.fullName)}</b>${srcTag}${idTag}`;
+    return `• <b>${escapeHtml(g.fullName)}</b>${srcTag}${idTag}${passTag}`;
   });
   if ((guests || []).length > 5) {
     guestLines.push(`• ...and ${guests.length - 5} more`);
@@ -140,6 +186,9 @@ function buildTelegramMessage({ event, invitation, guests = [], department, acto
   ];
   if (invitation?.purpose) lines.push(`<b>Purpose:</b> ${escapeHtml(invitation.purpose)}`);
   if (guestLines.length > 0) lines.push(`<b>Visitor(s):</b>\n${guestLines.join('\n')}`);
+  if (invitation?.validUntil) {
+    lines.push(`<b>Valid Until:</b> ${escapeHtml(new Date(invitation.validUntil).toLocaleString())}`);
+  }
   if (invitation?.status) lines.push(`<b>Status:</b> ${escapeHtml(invitation.status.toUpperCase())}`);
   if (actor?.name) lines.push(`<b>Reported by:</b> ${escapeHtml(actor.name)}`);
   if (note) lines.push(`<b>Note:</b> ${escapeHtml(note)}`);
@@ -166,7 +215,7 @@ async function sendTelegramMessage({ token, chatId, text, photoDataUrl }) {
       });
       if (res.ok) return;
     } catch {
-      // Fall back to sendMessage below
+      // Fall back to sendMessage
     }
   }
 
@@ -186,6 +235,172 @@ async function sendTelegramMessage({ token, chatId, text, photoDataUrl }) {
     const body = await res.text().catch(() => '');
     throw new Error(`Telegram API ${res.status}: ${body.slice(0, 200)}`);
   }
+}
+
+async function sendSmsMessage({ provider, apiUrl, apiKey, senderId, to, message, passToken, validUntil }) {
+  const endpoint =
+    apiUrl ||
+    (provider === 'afromessage' ? 'https://api.afromessage.com/api/send' : '');
+  if (!endpoint || !isSafeHttpUrl(endpoint)) {
+    throw new Error('SMS API URL is not configured or invalid');
+  }
+
+  if (provider === 'twilio') {
+    const form = new URLSearchParams({ To: to, From: senderId, Body: message });
+    const headers = { 'Content-Type': 'application/x-www-form-urlencoded' };
+    if (apiKey) {
+      headers.Authorization = `Basic ${Buffer.from(apiKey).toString('base64')}`;
+    }
+    const res = await fetch(endpoint, {
+      method: 'POST',
+      headers,
+      body: form.toString(),
+      signal: AbortSignal.timeout(8000),
+    });
+    if (!res.ok) throw new Error(`Twilio SMS ${res.status}`);
+    return;
+  }
+
+  if (provider === 'afromessage') {
+    const headers = { 'Content-Type': 'application/json' };
+    if (apiKey) headers.Authorization = `Bearer ${apiKey}`;
+    const res = await fetch(endpoint, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({ from: senderId, to, message }),
+      signal: AbortSignal.timeout(8000),
+    });
+    if (!res.ok) throw new Error(`AfroMessage SMS ${res.status}`);
+    return;
+  }
+
+  const headers = { 'Content-Type': 'application/json' };
+  if (apiKey) headers.Authorization = `Bearer ${apiKey}`;
+  const res = await fetch(endpoint, {
+    method: 'POST',
+    headers,
+    body: JSON.stringify({ to, from: senderId, message, passToken, validUntil }),
+    signal: AbortSignal.timeout(8000),
+  });
+  if (!res.ok) throw new Error(`SMS webhook ${res.status}`);
+}
+
+function buildGuestStayMessage({ guest, invitation, department }) {
+  const origin = allowedOrigins[0] || 'http://localhost:5173';
+  const verifyUrl = `${origin}/?pass=${encodeURIComponent(guest.passToken || '')}`;
+  const deptLabel = department?.name
+    ? `${department.name}${department.code ? ` (${department.code})` : ''}`
+    : 'Assigned Department';
+  const approvedAt = invitation?.reviewedAt || invitation?.scheduledDate || new Date();
+  const validUntil = invitation?.validUntil
+    ? new Date(invitation.validUntil).toLocaleString()
+    : 'End of visit day';
+  const smsText = `GBI Stay Pass: ${guest.passToken} | Dept: ${deptLabel} | Approved: ${new Date(
+    approvedAt
+  ).toLocaleString()} | Valid Until: ${validUntil} | Verify: ${verifyUrl}`;
+  return { smsText, verifyUrl, deptLabel, approvedAt, validUntil };
+}
+
+/**
+ * Send Stay ID + validity window directly to the guest via SMS and/or Telegram.
+ */
+async function dispatchGuestStayPass({ event, guest, invitation, department, forceSms = false, testPhone = '' }) {
+  const { smsText, verifyUrl } = buildGuestStayMessage({ guest, invitation, department });
+  const cfg = await getEffectiveBotConfig();
+  const targetPhone = testPhone || guest.phoneNumber || '';
+  const delivery = { sms: 'skipped', telegram: 'skipped', smsText, verifyUrl };
+
+  const shouldSms =
+    forceSms ||
+    (cfg.smsEnabled &&
+      Boolean(targetPhone) &&
+      ((event === 'approved' && cfg.notifyGuestSmsOnApproval) ||
+        (event === 'checked_in' && cfg.notifyGuestSmsOnCheckIn)));
+
+  if (shouldSms && cfg.smsEnabled && targetPhone) {
+    try {
+      await sendSmsMessage({
+        provider: cfg.smsProvider,
+        apiUrl: cfg.smsApiUrl,
+        apiKey: cfg.smsApiKey,
+        senderId: cfg.smsSenderId,
+        to: targetPhone,
+        message: smsText,
+        passToken: guest.passToken,
+        validUntil: invitation?.validUntil || null,
+      });
+      await NotificationLog.create({
+        event: `guest_stay_${event}`,
+        channel: 'sms',
+        recipient: targetPhone,
+        status: 'sent',
+        invitation: invitation?._id || null,
+        messagePreview: smsText.slice(0, 240),
+      });
+      delivery.sms = 'sent';
+    } catch (err) {
+      await NotificationLog.create({
+        event: `guest_stay_${event}`,
+        channel: 'sms',
+        recipient: targetPhone,
+        status: 'failed',
+        invitation: invitation?._id || null,
+        messagePreview: smsText.slice(0, 240),
+        errorMessage: err.message,
+      });
+      delivery.sms = 'failed';
+    }
+  }
+
+  // Optional direct Telegram message to visitor when guest.telegramChatId is supplied
+  if (
+    cfg.telegramEnabled &&
+    cfg.telegramBotToken &&
+    guest.telegramChatId &&
+    cfg.notifyGuestTelegramOnCheckIn
+  ) {
+    const tgText = [
+      `<b>GBI Visitor Stay Pass</b>`,
+      `<b>Pass ID:</b> <code>${escapeHtml(guest.passToken)}</code>`,
+      `<b>Guest:</b> ${escapeHtml(guest.fullName)}`,
+      `<b>Department:</b> ${escapeHtml(department?.name || 'Assigned Department')}`,
+      `<b>Approved:</b> ${escapeHtml(new Date(invitation?.reviewedAt || Date.now()).toLocaleString())}`,
+      `<b>Valid Until:</b> ${escapeHtml(
+        invitation?.validUntil ? new Date(invitation.validUntil).toLocaleString() : 'End of visit day'
+      )}`,
+      `<b>Check Status:</b> ${escapeHtml(verifyUrl)}`,
+    ].join('\n');
+
+    try {
+      await sendTelegramMessage({
+        token: cfg.telegramBotToken,
+        chatId: guest.telegramChatId,
+        text: tgText,
+      });
+      await NotificationLog.create({
+        event: `guest_stay_${event}`,
+        channel: 'telegram',
+        recipient: guest.telegramChatId,
+        status: 'sent',
+        invitation: invitation?._id || null,
+        messagePreview: smsText.slice(0, 240),
+      });
+      delivery.telegram = 'sent';
+    } catch (err) {
+      await NotificationLog.create({
+        event: `guest_stay_${event}`,
+        channel: 'telegram',
+        recipient: guest.telegramChatId,
+        status: 'failed',
+        invitation: invitation?._id || null,
+        messagePreview: smsText.slice(0, 240),
+        errorMessage: err.message,
+      });
+      delivery.telegram = 'failed';
+    }
+  }
+
+  return delivery;
 }
 
 async function dispatchBotNotification({
@@ -212,7 +427,6 @@ async function dispatchBotNotification({
     const preview = messageText.replace(/<[^>]+>/g, '').slice(0, 240);
     const results = [];
 
-    // 1. Telegram channel(s): department-specific chat + default chat (deduped)
     const chatIds = Array.from(
       new Set([department?.botChatId, cfg.telegramDefaultChatId].map((s) => (s || '').trim()).filter(Boolean))
     );
@@ -251,8 +465,7 @@ async function dispatchBotNotification({
       }
     }
 
-    // 2. Generic Webhook
-    if (cfg.webhookEnabled && cfg.webhookUrl && isSafeWebhookUrl(cfg.webhookUrl)) {
+    if (cfg.webhookEnabled && cfg.webhookUrl && isSafeHttpUrl(cfg.webhookUrl)) {
       const timestamp = new Date().toISOString();
       const bodyStr = JSON.stringify({
         event,
@@ -261,7 +474,7 @@ async function dispatchBotNotification({
           ? { id: String(department._id || ''), name: department.name, code: department.code, building: department.building, floor: department.floor }
           : null,
         invitation: invitation
-          ? { id: String(invitation._id || ''), purpose: invitation.purpose, status: invitation.status, source: invitation.source, scheduledDate: invitation.scheduledDate }
+          ? { id: String(invitation._id || ''), purpose: invitation.purpose, status: invitation.status, source: invitation.source, scheduledDate: invitation.scheduledDate, validUntil: invitation.validUntil }
           : null,
         guests: (guests || []).map((g) => ({
           fullName: g.fullName,
@@ -325,5 +538,7 @@ module.exports = {
   getEffectiveBotConfig,
   getSanitizedBotConfig,
   updateBotConfig,
+  buildGuestStayMessage,
+  dispatchGuestStayPass,
   dispatchBotNotification,
 };

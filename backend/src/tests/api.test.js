@@ -237,12 +237,13 @@ describe('Integration: Better Auth, RBAC, Fayda Verify, Door Request & History',
     expect(createRes.status).toBe(201);
     const invId = createRes.body._id;
 
-    // Verify before approval -> PENDING, welcome=false
+    // Verify before approval -> PENDING, trafficColor=yellow, welcome=false
     const preVerify = await gateAgent.post('/api/invitations/verify').send({
       faydaQrText: SAMPLE_FAYDA_QR,
     });
     expect(preVerify.status).toBe(200);
     expect(preVerify.body.clearance).toBe('PENDING');
+    expect(preVerify.body.trafficColor).toBe('yellow');
     expect(preVerify.body.welcome).toBe(false);
     expect(preVerify.body.guest.photoDataUrl).toMatch(/^data:image\/webp;base64,/);
 
@@ -255,30 +256,44 @@ describe('Integration: Better Auth, RBAC, Fayda Verify, Door Request & History',
     const passToken = approveRes.body.guests[0].passToken;
     expect(passToken).toMatch(/^PASS-/);
 
-    // Verify after approval -> WELCOME, welcome=true
+    // Verify after approval -> WELCOME, trafficColor=green, welcome=true
     const postVerify = await gateAgent.post('/api/invitations/verify').send({
       faydaQrText: SAMPLE_FAYDA_QR,
     });
     expect(postVerify.status).toBe(200);
     expect(postVerify.body.clearance).toBe('WELCOME');
+    expect(postVerify.body.trafficColor).toBe('green');
     expect(postVerify.body.welcome).toBe(true);
     expect(postVerify.body.invitation.departmentId.code).toBe('ENG');
 
-    // Public lookup requires PASS-... and masks full name & hides PII
+    // Public lookup requires PASS-... and returns trafficColor + validUntil while masking PII
     const badLookup = await request(app).get('/api/invitations/lookup').query({ phoneNumber: '+251911223344' });
     expect(badLookup.status).toBe(400);
 
     const publicLookup = await request(app).get('/api/invitations/lookup').query({ passToken });
     expect(publicLookup.status).toBe(200);
+    expect(publicLookup.body.trafficColor).toBe('green');
+    expect(publicLookup.body.stayStatus).toBe('VALID');
+    expect(publicLookup.body.invitation.validUntil).toBeTruthy();
     expect(publicLookup.body.welcome).toBe(true);
     expect(publicLookup.body.guest.fullName).toBe('Abebe B.');
     expect(publicLookup.body.guest.phoneNumber).toBeUndefined();
     expect(publicLookup.body.guest.idNumber).toBeUndefined();
 
-    // Gatekeeper checks guest in
+    // Gatekeeper checks guest in -> returns stayPass for SMS/Telegram delivery
     const checkinRes = await gateAgent.post('/api/invitations/check-in').send({ passToken });
     expect(checkinRes.status).toBe(200);
     expect(checkinRes.body.guest.checkedIn).toBe(true);
+    expect(checkinRes.body.stayPass.passToken).toBe(passToken);
+    expect(checkinRes.body.stayPass.smsText).toContain(passToken);
+
+    // Expired stay -> trafficColor=red
+    await Invitation.findByIdAndUpdate(invId, { validUntil: new Date(Date.now() - 60000) });
+    const expiredLookup = await request(app).get('/api/invitations/lookup').query({ passToken });
+    expect(expiredLookup.status).toBe(200);
+    expect(expiredLookup.body.trafficColor).toBe('red');
+    expect(expiredLookup.body.stayStatus).toBe('EXPIRED');
+    expect(expiredLookup.body.welcome).toBe(false);
 
     // History returns invitation + audit trail
     const histRes = await leadAgent.get('/api/history');

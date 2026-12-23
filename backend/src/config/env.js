@@ -27,6 +27,9 @@ const envSchema = z.object({
   TELEGRAM_DEFAULT_CHAT_ID: z.string().optional().default(''),
   BOT_WEBHOOK_URL: z.string().optional().default(''),
   BOT_WEBHOOK_SECRET: z.string().optional().default(''),
+  SMS_API_URL: z.string().optional().default(''),
+  SMS_API_KEY: z.string().optional().default(''),
+  SMS_SENDER_ID: z.string().optional().default('GBI-GATE'),
 });
 
 const parsed = envSchema.safeParse(process.env);

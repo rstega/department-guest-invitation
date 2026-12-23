@@ -10,6 +10,7 @@ const guestMemberSchema = new mongoose.Schema(
     },
     fullName: { type: String, required: true, trim: true },
     phoneNumber: { type: String, default: '', trim: true, index: true },
+    telegramChatId: { type: String, default: '', trim: true },
     idType: {
       type: String,
       enum: ['manual', 'fayda', 'passport', 'national_id'],

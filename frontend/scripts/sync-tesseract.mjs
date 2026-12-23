@@ -2,6 +2,7 @@ import { createRequire } from 'node:module';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import zlib from 'node:zlib';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const webRoot = path.resolve(here, '..');
@@ -29,4 +30,14 @@ for (const { src, dest } of filesToCopy) {
   fs.copyFileSync(src, dest);
 }
 
-console.log(`Synced ${filesToCopy.length} Tesseract runtime assets into ${outDir}`);
+// Decompress eng.traineddata.gz -> eng.traineddata so browser download managers (e.g. IDM)
+// do not intercept `.gz` fetches when Tesseract initializes.
+const gzPath = path.join(outDir, 'eng.traineddata.gz');
+const rawPath = path.join(outDir, 'eng.traineddata');
+if (fs.existsSync(gzPath)) {
+  const compressed = fs.readFileSync(gzPath);
+  const decompressed = zlib.gunzipSync(compressed);
+  fs.writeFileSync(rawPath, decompressed);
+}
+
+console.log(`Synced ${filesToCopy.length} Tesseract runtime assets + uncompressed traineddata into ${outDir}`);

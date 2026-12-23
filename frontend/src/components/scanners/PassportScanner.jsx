@@ -7,6 +7,23 @@ import Button from '../Button';
 const MRZ_CHARSET = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789<';
 const OCR_INIT_TIMEOUT_MS = 30000;
 
+function rotateCanvas(sourceCanvas, degrees) {
+  const normalized = ((degrees % 360) + 360) % 360;
+  if (normalized === 0) return sourceCanvas;
+  const swap = normalized === 90 || normalized === 270;
+  const out = document.createElement('canvas');
+  out.width = swap ? sourceCanvas.height : sourceCanvas.width;
+  out.height = swap ? sourceCanvas.width : sourceCanvas.height;
+  const ctx = out.getContext('2d');
+  if (!ctx) return sourceCanvas;
+  ctx.fillStyle = '#ffffff';
+  ctx.fillRect(0, 0, out.width, out.height);
+  ctx.translate(out.width / 2, out.height / 2);
+  ctx.rotate((normalized * Math.PI) / 180);
+  ctx.drawImage(sourceCanvas, -sourceCanvas.width / 2, -sourceCanvas.height / 2);
+  return out;
+}
+
 async function preprocessForMrz(file) {
   const loadImageFallback = () =>
     new Promise((resolve, reject) => {
@@ -40,7 +57,8 @@ async function preprocessForMrz(file) {
 
   try {
     if (!width || !height) return null;
-    const scale = width < 1400 ? Math.min(2200 / width, 3) : 1;
+    const maxDim = Math.max(width, height);
+    const scale = maxDim < 1400 ? Math.min(2200 / maxDim, 3) : 1;
     const outW = Math.round(width * scale);
     const outH = Math.round(height * scale);
 
@@ -93,6 +111,7 @@ async function createSelfHostedWorker(onProgress) {
     workerPath: `${assetBase}/worker.min.js`,
     corePath: assetBase,
     langPath: assetBase,
+    gzip: false,
     workerBlobURL: false,
     logger: (m) => {
       if (m.status === 'recognizing text') {
@@ -117,6 +136,7 @@ async function createSelfHostedWorker(onProgress) {
 export default function PassportScanner({ onCaptured }) {
   const [busy, setBusy] = useState(false);
   const [progress, setProgress] = useState(0);
+  const [scanLabel, setScanLabel] = useState('Reading ID…');
   const [preview, setPreview] = useState(null);
   const [mrz, setMrz] = useState(null);
   const [editableName, setEditableName] = useState('');
@@ -141,6 +161,7 @@ export default function PassportScanner({ onCaptured }) {
     setMrz(null);
     setBusy(true);
     setProgress(0);
+    setScanLabel('Initializing OCR…');
     showPreview(URL.createObjectURL(file));
 
     let worker = null;
@@ -152,19 +173,41 @@ export default function PassportScanner({ onCaptured }) {
         tessedit_pageseg_mode: PSM.SINGLE_BLOCK,
       });
 
-      const primaryInput = canvases?.full || file;
-      const { data } = await worker.recognize(primaryInput);
-      let parsed = parseMrz(data.text);
+      const candidates = [];
+      if (canvases?.full) {
+        // Prioritize 90°/270° immediately after 0° when the uploaded photo is portrait/tall
+        const isPortrait = canvases.full.height > canvases.full.width * 1.15;
+        if (isPortrait) {
+          candidates.push(
+            { label: 'Reading rotated MRZ (90°)…', input: rotateCanvas(canvases.full, 90) },
+            { label: 'Reading rotated MRZ (270°)…', input: rotateCanvas(canvases.full, 270) },
+            { label: 'Reading full image…', input: canvases.full }
+          );
+        } else {
+          candidates.push(
+            { label: 'Reading passport MRZ…', input: canvases.full },
+            ...(canvases.strip ? [{ label: 'Reading bottom MRZ strip…', input: canvases.strip }] : []),
+            { label: 'Reading rotated MRZ (90°)…', input: rotateCanvas(canvases.full, 90) },
+            { label: 'Reading rotated MRZ (270°)…', input: rotateCanvas(canvases.full, 270) }
+          );
+        }
+        candidates.push({ label: 'Reading rotated MRZ (180°)…', input: rotateCanvas(canvases.full, 180) });
+      } else {
+        candidates.push({ label: 'Reading passport MRZ…', input: file });
+      }
 
-      if (!parsed && canvases?.strip) {
+      let parsed = null;
+      for (const candidate of candidates) {
         setProgress(0);
-        const stripRes = await worker.recognize(canvases.strip);
-        parsed = parseMrz(stripRes.data.text);
+        setScanLabel(candidate.label);
+        const { data } = await worker.recognize(candidate.input);
+        parsed = parseMrz(data.text);
+        if (parsed) break;
       }
 
       if (!parsed) {
         setErr(
-          'Could not read the MRZ lines. Ensure the two bottom lines of the passport/ID are flat, sharp, and well lit.'
+          'Could not read the MRZ lines. Ensure the two bottom machine-readable lines are sharp and well lit, or paste them below.'
         );
         return;
       }
@@ -263,7 +306,7 @@ export default function PassportScanner({ onCaptured }) {
   return (
     <div className="space-y-4">
       <p className="text-xs text-base-content/70 bg-base-200 rounded-lg px-3 py-2">
-        On-device ICAO MRZ OCR runs locally with Tesseract.js — keep the two bottom machine-readable lines sharp and in frame.
+        On-device ICAO MRZ OCR runs locally with Tesseract.js — supports horizontal and rotated passport photos.
       </p>
 
       <div className="rounded-xl border-2 border-dashed border-base-300 p-5 text-center space-y-3">
@@ -279,7 +322,9 @@ export default function PassportScanner({ onCaptured }) {
         {busy && (
           <div className="space-y-1">
             <progress className="progress progress-primary w-full" value={progress} max={100} />
-            <p className="text-xs text-base-content/60">Reading MRZ… {progress}%</p>
+            <p className="text-xs text-base-content/60">
+              {scanLabel} {progress}%
+            </p>
           </div>
         )}
       </div>

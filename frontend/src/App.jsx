@@ -49,6 +49,12 @@ function getInitialKioskParam() {
   return params.get('kiosk');
 }
 
+function isInitialLookupPath() {
+  if (typeof window === 'undefined') return false;
+  const params = new URLSearchParams(window.location.search);
+  return Boolean(params.get('pass'));
+}
+
 function isInitialKioskPath() {
   if (typeof window === 'undefined') return false;
   return window.location.pathname.includes('guard-kiosk') || Boolean(getInitialKioskParam());
@@ -57,7 +63,9 @@ function isInitialKioskPath() {
 function AppShell() {
   const [kioskTokenParam] = useState(getInitialKioskParam);
   const [sessionState, setSessionState] = useState({ loading: true, user: null, permissions: {} });
-  const [activeTab, setActiveTab] = useState(() => (isInitialKioskPath() ? 'kiosk' : 'gate'));
+  const [activeTab, setActiveTab] = useState(() =>
+    isInitialKioskPath() ? 'kiosk' : isInitialLookupPath() ? 'lookup' : 'gate'
+  );
   const [theme, setTheme] = useState(() => localStorage.getItem('gbi_theme') || 'corporate');
 
   useEffect(() => {
@@ -84,7 +92,9 @@ function AppShell() {
         if (!active) return;
         const { user, permissions } = res.data;
         setSessionState({ loading: false, user, permissions });
-        setActiveTab(resolveDefaultTab(permissions));
+        if (!isInitialLookupPath()) {
+          setActiveTab(resolveDefaultTab(permissions));
+        }
       })
       .catch(() => {
         if (active) setSessionState({ loading: false, user: null, permissions: {} });

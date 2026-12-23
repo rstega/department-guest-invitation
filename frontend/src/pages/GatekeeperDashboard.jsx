@@ -4,6 +4,7 @@ import {
   Building2,
   CheckCircle2,
   ClipboardList,
+  Copy,
   QrCode,
   RefreshCw,
   RotateCcw,
@@ -28,6 +29,7 @@ import GuardRosterPanel from '../components/GuardRosterPanel';
 const emptyDoorGuest = {
   fullName: '',
   phoneNumber: '',
+  telegramChatId: '',
   idType: 'manual',
   idNumber: '',
   dateOfBirth: '',
@@ -68,10 +70,15 @@ export default function GatekeeperDashboard({ permissions, onSwitchToKiosk }) {
   const [checkingIn, setCheckingIn] = useState(false);
   const [verdict, setVerdict] = useState(null);
   const [checkinBanner, setCheckinBanner] = useState('');
+  const [issuedStayPass, setIssuedStayPass] = useState(null);
+  const [resendPhone, setResendPhone] = useState('');
+  const [resendTg, setResendTg] = useState('');
+  const [resendingPass, setResendingPass] = useState(false);
 
   // Door Request
   const [doorDeptId, setDoorDeptId] = useState('');
   const [doorPurpose, setDoorPurpose] = useState('');
+  const [doorStayHours, setDoorStayHours] = useState(12);
   const [doorGuest, setDoorGuest] = useState({ ...emptyDoorGuest });
   const [submittingDoor, setSubmittingDoor] = useState(false);
 
@@ -127,6 +134,7 @@ export default function GatekeeperDashboard({ permissions, onSwitchToKiosk }) {
     setError('');
     setMessage('');
     setCheckinBanner('');
+    setIssuedStayPass(null);
     setVerifying(true);
     try {
       const res = await api.post('/invitations/verify', payload);
@@ -162,14 +170,25 @@ export default function GatekeeperDashboard({ permissions, onSwitchToKiosk }) {
         scannedPhotoDataUrl: currentVerdict?.scanned?.photoDataUrl || '',
       });
       setCheckinBanner(res.data.message);
+      if (res.data.stayPass) {
+        setIssuedStayPass({
+          guestId: res.data.guest?._id,
+          ...res.data.stayPass,
+        });
+        setResendPhone(res.data.guest?.phoneNumber || '');
+        setResendTg(res.data.guest?.telegramChatId || '');
+      }
       setVerdict((prev) =>
         prev
           ? {
               ...prev,
               clearance: 'ALREADY_CHECKED_IN',
+              trafficColor: 'green',
+              stayStatus: 'VALID',
               welcome: false,
-              headline: 'CHECKED IN — DEPARTMENT NOTIFIED',
+              headline: 'VALID STAY — CHECKED IN ON PREMISE',
               guest: res.data.guest,
+              invitation: res.data.invitation || prev.invitation,
             }
           : prev
       );
@@ -178,6 +197,26 @@ export default function GatekeeperDashboard({ permissions, onSwitchToKiosk }) {
       setError(toUserMessage(err, 'Check-in failed.'));
     } finally {
       setCheckingIn(false);
+    }
+  };
+
+  const handleResendStayPass = async (e) => {
+    e.preventDefault();
+    if (!issuedStayPass?.guestId) return;
+    setResendingPass(true);
+    setError('');
+    try {
+      const res = await api.post('/invitations/stay-pass/resend', {
+        guestId: issuedStayPass.guestId,
+        phoneNumber: resendPhone,
+        telegramChatId: resendTg,
+      });
+      setIssuedStayPass((prev) => (prev ? { ...prev, ...res.data.delivery } : prev));
+      setMessage(`Stay ID ${issuedStayPass.passToken} dispatch attempted (SMS: ${res.data.delivery?.sms}, Telegram: ${res.data.delivery?.telegram}).`);
+    } catch (err) {
+      setError(toUserMessage(err, 'Failed to re-send stay pass.'));
+    } finally {
+      setResendingPass(false);
     }
   };
 
@@ -206,6 +245,7 @@ export default function GatekeeperDashboard({ permissions, onSwitchToKiosk }) {
       const res = await api.post('/invitations/door-request', {
         departmentId: doorDeptId,
         purpose: doorPurpose,
+        stayHours: doorStayHours,
         guest: doorGuest,
       });
       const deptName = res.data.departmentId?.name || 'target department';
@@ -406,6 +446,61 @@ export default function GatekeeperDashboard({ permissions, onSwitchToKiosk }) {
             canCheckIn={canCheckIn}
             canRequestEntry={canRequestEntry}
           />
+
+          {issuedStayPass && (
+            <div className="card bg-base-100 border-2 border-success shadow-sm">
+              <div className="card-body p-5 gap-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="font-bold text-base flex items-center gap-2">
+                    <CheckCircle2 className="w-5 h-5 text-success" />
+                    <span>Stay Pass Issued:</span>
+                    <span className="badge badge-success font-mono font-bold text-sm py-3">
+                      {issuedStayPass.passToken}
+                    </span>
+                  </div>
+                  <div className="flex flex-wrap gap-1.5 text-xs">
+                    <span className={`badge badge-sm ${issuedStayPass.sms === 'sent' ? 'badge-success' : 'badge-ghost'}`}>
+                      SMS: {issuedStayPass.sms}
+                    </span>
+                    <span className={`badge badge-sm ${issuedStayPass.telegram === 'sent' ? 'badge-success' : 'badge-ghost'}`}>
+                      Telegram: {issuedStayPass.telegram}
+                    </span>
+                  </div>
+                </div>
+
+                <div className="rounded-xl bg-base-200 border border-base-300 p-3 flex flex-wrap items-center justify-between gap-2 text-xs">
+                  <code className="font-mono break-all flex-1">{issuedStayPass.smsText}</code>
+                  <button
+                    type="button"
+                    className="btn btn-xs btn-primary gap-1"
+                    onClick={() => void navigator.clipboard?.writeText(issuedStayPass.smsText)}
+                  >
+                    <Copy className="w-3.5 h-3.5" />
+                    Copy SMS / Link
+                  </button>
+                </div>
+
+                <form onSubmit={handleResendStayPass} className="grid grid-cols-1 sm:grid-cols-3 gap-2 items-center">
+                  <input
+                    className="input input-bordered input-sm w-full"
+                    placeholder="Guest Phone (+2519...)"
+                    value={resendPhone}
+                    onChange={(e) => setResendPhone(e.target.value)}
+                  />
+                  <input
+                    className="input input-bordered input-sm w-full font-mono"
+                    placeholder="Guest Telegram Chat ID (optional)"
+                    value={resendTg}
+                    onChange={(e) => setResendTg(e.target.value)}
+                  />
+                  <Button type="submit" size="sm" variant="outline" loading={resendingPass}>
+                    <Send className="w-3.5 h-3.5" />
+                    Send / Re-Send Stay ID
+                  </Button>
+                </form>
+              </div>
+            </div>
+          )}
         </div>
       )}
 
@@ -489,7 +584,7 @@ export default function GatekeeperDashboard({ permissions, onSwitchToKiosk }) {
                 </label>
               </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
                 <label className="form-control w-full">
                   <span className="label-text font-semibold text-sm mb-1">{t('visitorName')}</span>
                   <input
@@ -517,6 +612,20 @@ export default function GatekeeperDashboard({ permissions, onSwitchToKiosk }) {
                     onChange={(e) => setDoorGuest((p) => ({ ...p, phoneNumber: e.target.value }))}
                     placeholder="+2519..."
                   />
+                </label>
+                <label className="form-control w-full">
+                  <span className="label-text font-semibold text-sm mb-1">Stay Duration</span>
+                  <select
+                    className="select select-bordered w-full"
+                    value={doorStayHours}
+                    onChange={(e) => setDoorStayHours(Number(e.target.value))}
+                  >
+                    <option value={4}>4 hours</option>
+                    <option value={8}>8 hours</option>
+                    <option value={12}>12 hours</option>
+                    <option value={24}>24 hours</option>
+                    <option value={168}>7 days</option>
+                  </select>
                 </label>
               </div>
 

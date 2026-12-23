@@ -22,6 +22,7 @@ import IdCaptureModal from '../components/scanners/IdCaptureModal';
 const emptyGuest = {
   fullName: '',
   phoneNumber: '',
+  telegramChatId: '',
   idType: 'manual',
   idNumber: '',
   dateOfBirth: '',
@@ -45,6 +46,7 @@ export default function DepartmentDashboard({ permissions }) {
   const [scheduledDate, setScheduledDate] = useState(() =>
     new Date(Date.now() + 30 * 60000).toISOString().slice(0, 16)
   );
+  const [stayHours, setStayHours] = useState(12);
   const [guests, setGuests] = useState([{ ...emptyGuest }]);
 
   const [submitting, setSubmitting] = useState(false);
@@ -176,6 +178,7 @@ export default function DepartmentDashboard({ permissions }) {
       groupName: guests.length > 1 ? groupName : '',
       purpose,
       scheduledDate,
+      stayHours,
       guests,
     };
 
@@ -387,16 +390,32 @@ export default function DepartmentDashboard({ permissions }) {
                   />
                 </label>
 
-                <label className="form-control w-full">
-                  <span className="label-text font-semibold text-sm mb-1">Scheduled Date &amp; Time</span>
-                  <input
-                    type="datetime-local"
-                    className="input input-bordered w-full"
-                    value={scheduledDate}
-                    onChange={(e) => setScheduledDate(e.target.value)}
-                    required
-                  />
-                </label>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  <label className="form-control w-full">
+                    <span className="label-text font-semibold text-sm mb-1">Scheduled Date &amp; Time</span>
+                    <input
+                      type="datetime-local"
+                      className="input input-bordered w-full"
+                      value={scheduledDate}
+                      onChange={(e) => setScheduledDate(e.target.value)}
+                      required
+                    />
+                  </label>
+                  <label className="form-control w-full">
+                    <span className="label-text font-semibold text-sm mb-1">Stay Valid For</span>
+                    <select
+                      className="select select-bordered w-full"
+                      value={stayHours}
+                      onChange={(e) => setStayHours(Number(e.target.value))}
+                    >
+                      <option value={4}>4 hours</option>
+                      <option value={8}>8 hours</option>
+                      <option value={12}>12 hours</option>
+                      <option value={24}>24 hours</option>
+                      <option value={168}>7 days</option>
+                    </select>
+                  </label>
+                </div>
 
                 <div className="pt-2 space-y-3">
                   <div className="flex items-center justify-between">
@@ -466,7 +485,7 @@ export default function DepartmentDashboard({ permissions }) {
                         placeholder="Full Name *"
                         required
                       />
-                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                      <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
                         <input
                           className="input input-bordered input-sm w-full"
                           value={g.phoneNumber}
@@ -478,6 +497,12 @@ export default function DepartmentDashboard({ permissions }) {
                           value={g.idNumber}
                           onChange={(e) => handleGuestChange(idx, 'idNumber', e.target.value)}
                           placeholder="FIN / Passport / ID #"
+                        />
+                        <input
+                          className="input input-bordered input-sm w-full font-mono"
+                          value={g.telegramChatId || ''}
+                          onChange={(e) => handleGuestChange(idx, 'telegramChatId', e.target.value)}
+                          placeholder="Telegram Chat ID (opt)"
                         />
                       </div>
                     </div>

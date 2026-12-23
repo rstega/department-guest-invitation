@@ -61,6 +61,14 @@ export default function AdminDashboard() {
   const [notifyOnDoorRequest, setNotifyOnDoorRequest] = useState(true);
   const [notifyOnInvitationCreated, setNotifyOnInvitationCreated] = useState(false);
   const [notifyOnDecision, setNotifyOnDecision] = useState(true);
+  const [smsEnabled, setSmsEnabled] = useState(false);
+  const [smsProvider, setSmsProvider] = useState('webhook');
+  const [smsApiUrl, setSmsApiUrl] = useState('');
+  const [smsApiKey, setSmsApiKey] = useState('');
+  const [smsSenderId, setSmsSenderId] = useState('GBI-GATE');
+  const [notifyGuestSmsOnApproval, setNotifyGuestSmsOnApproval] = useState(true);
+  const [notifyGuestSmsOnCheckIn, setNotifyGuestSmsOnCheckIn] = useState(true);
+  const [notifyGuestTelegramOnCheckIn, setNotifyGuestTelegramOnCheckIn] = useState(true);
   const [testDeptId, setTestDeptId] = useState('');
 
   const [message, setMessage] = useState('');
@@ -94,6 +102,13 @@ export default function AdminDashboard() {
         setNotifyOnDoorRequest(Boolean(cfg.notifyOnDoorRequest));
         setNotifyOnInvitationCreated(Boolean(cfg.notifyOnInvitationCreated));
         setNotifyOnDecision(Boolean(cfg.notifyOnDecision));
+        setSmsEnabled(Boolean(cfg.smsEnabled));
+        setSmsProvider(cfg.smsProvider || 'webhook');
+        setSmsApiUrl(cfg.smsApiUrl || '');
+        setSmsSenderId(cfg.smsSenderId || 'GBI-GATE');
+        setNotifyGuestSmsOnApproval(Boolean(cfg.notifyGuestSmsOnApproval));
+        setNotifyGuestSmsOnCheckIn(Boolean(cfg.notifyGuestSmsOnCheckIn));
+        setNotifyGuestTelegramOnCheckIn(Boolean(cfg.notifyGuestTelegramOnCheckIn));
       }
     } catch (err) {
       setError(toUserMessage(err, 'Could not load admin configuration.'));
@@ -129,6 +144,13 @@ export default function AdminDashboard() {
           setNotifyOnDoorRequest(Boolean(cfg.notifyOnDoorRequest));
           setNotifyOnInvitationCreated(Boolean(cfg.notifyOnInvitationCreated));
           setNotifyOnDecision(Boolean(cfg.notifyOnDecision));
+          setSmsEnabled(Boolean(cfg.smsEnabled));
+          setSmsProvider(cfg.smsProvider || 'webhook');
+          setSmsApiUrl(cfg.smsApiUrl || '');
+          setSmsSenderId(cfg.smsSenderId || 'GBI-GATE');
+          setNotifyGuestSmsOnApproval(Boolean(cfg.notifyGuestSmsOnApproval));
+          setNotifyGuestSmsOnCheckIn(Boolean(cfg.notifyGuestSmsOnCheckIn));
+          setNotifyGuestTelegramOnCheckIn(Boolean(cfg.notifyGuestTelegramOnCheckIn));
         }
       })
       .catch((err) => {
@@ -355,9 +377,18 @@ export default function AdminDashboard() {
         notifyOnDoorRequest,
         notifyOnInvitationCreated,
         notifyOnDecision,
+        smsEnabled,
+        smsProvider,
+        smsApiUrl,
+        smsApiKey: smsApiKey.trim() || undefined,
+        smsSenderId,
+        notifyGuestSmsOnApproval,
+        notifyGuestSmsOnCheckIn,
+        notifyGuestTelegramOnCheckIn,
       });
       setTelegramBotToken('');
       setWebhookSecret('');
+      setSmsApiKey('');
       setMessage('Bot integration settings saved securely.');
       await loadAll();
     } catch (err) {
@@ -960,9 +991,87 @@ export default function AdminDashboard() {
                 />
               </div>
 
+              <div className="rounded-xl border border-base-300 bg-base-200/40 p-4 space-y-3">
+                <label className="flex items-center justify-between cursor-pointer">
+                  <span className="font-bold text-sm">SMS Gateway (Guest Stay Pass)</span>
+                  <input
+                    type="checkbox"
+                    className="toggle toggle-success"
+                    checked={smsEnabled}
+                    onChange={(e) => setSmsEnabled(e.target.checked)}
+                  />
+                </label>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  <select
+                    className="select select-bordered select-sm w-full"
+                    value={smsProvider}
+                    onChange={(e) => setSmsProvider(e.target.value)}
+                  >
+                    <option value="webhook">Generic SMS Webhook</option>
+                    <option value="afromessage">AfroMessage (Ethiopia)</option>
+                    <option value="twilio">Twilio SMS</option>
+                  </select>
+                  <input
+                    className="input input-bordered input-sm w-full font-mono"
+                    placeholder="Sender ID (e.g. GBI-GATE)"
+                    value={smsSenderId}
+                    onChange={(e) => setSmsSenderId(e.target.value)}
+                  />
+                </div>
+
+                <input
+                  type="url"
+                  className="input input-bordered input-sm w-full font-mono"
+                  placeholder="SMS API Endpoint URL"
+                  value={smsApiUrl}
+                  onChange={(e) => setSmsApiUrl(e.target.value)}
+                />
+                <input
+                  type="password"
+                  className="input input-bordered input-sm w-full font-mono"
+                  placeholder={
+                    botConfig?.hasSmsApiKey
+                      ? `API Key Saved (${botConfig.smsApiKeyMasked}) — leave blank to keep`
+                      : 'SMS API Key / Token'
+                  }
+                  value={smsApiKey}
+                  onChange={(e) => setSmsApiKey(e.target.value)}
+                />
+                <div className="space-y-1 text-xs">
+                  <label className="flex items-center gap-2 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      className="checkbox checkbox-xs checkbox-primary"
+                      checked={notifyGuestSmsOnApproval}
+                      onChange={(e) => setNotifyGuestSmsOnApproval(e.target.checked)}
+                    />
+                    <span>Send Stay ID via SMS when approved</span>
+                  </label>
+                  <label className="flex items-center gap-2 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      className="checkbox checkbox-xs checkbox-primary"
+                      checked={notifyGuestSmsOnCheckIn}
+                      onChange={(e) => setNotifyGuestSmsOnCheckIn(e.target.checked)}
+                    />
+                    <span>Send Stay ID &amp; expiry via SMS when guest checks in</span>
+                  </label>
+                  <label className="flex items-center gap-2 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      className="checkbox checkbox-xs checkbox-primary"
+                      checked={notifyGuestTelegramOnCheckIn}
+                      onChange={(e) => setNotifyGuestTelegramOnCheckIn(e.target.checked)}
+                    />
+                    <span>Send Stay ID via Telegram when guest Telegram Chat ID is provided</span>
+                  </label>
+                </div>
+              </div>
+
               <div className="space-y-1.5">
                 <div className="text-xs font-bold uppercase tracking-wide text-base-content/60">
-                  Trigger Events
+                  Bot Trigger Events
                 </div>
                 <label className="flex items-center gap-2 text-sm cursor-pointer">
                   <input

@@ -4,6 +4,7 @@ import userEvent from '@testing-library/user-event';
 import Button from '../components/Button';
 import ErrorBoundary from '../components/ErrorBoundary';
 import VisitorClearanceCard from '../components/VisitorClearanceCard';
+import StayValidityCard from '../components/StayValidityCard';
 import Login from '../pages/Login';
 import Navbar from '../components/Navbar';
 import { LanguageProvider } from '../lib/i18n';
@@ -130,6 +131,57 @@ describe('VisitorClearanceCard (photo + status, no name tag)', () => {
     expect(screen.getByText(/NOT WELCOME — ENTRY DENIED/i)).toBeInTheDocument();
     expect(screen.getByText('HOLD / DO NOT ADMIT')).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /confirm check-in/i })).not.toBeInTheDocument();
+  });
+});
+
+describe('StayValidityCard (Green / Yellow / Red traffic-light card)', () => {
+  it('renders green, yellow, and red traffic-light cards with stay dates', () => {
+    const baseInv = {
+      purpose: 'Audit',
+      approvedAt: '2026-12-24T08:00:00Z',
+      validUntil: new Date(Date.now() + 3 * 3600 * 1000).toISOString(),
+      departmentId: { name: 'Engineering', code: 'ENG' },
+    };
+
+    const { rerender } = render(
+      <StayValidityCard
+        data={{
+          trafficColor: 'green',
+          stayStatus: 'VALID',
+          headline: 'VALID STAY',
+          guest: { fullName: 'Abebe B.', passToken: 'PASS-GREEN1', checkedIn: true },
+          invitation: baseInv,
+        }}
+      />
+    );
+    expect(document.querySelector('[data-traffic="green"]')).toBeInTheDocument();
+    expect(screen.getByText('PASS-GREEN1')).toBeInTheDocument();
+
+    rerender(
+      <StayValidityCard
+        data={{
+          trafficColor: 'yellow',
+          stayStatus: 'PENDING',
+          headline: 'PENDING APPROVAL',
+          guest: { fullName: 'Abebe B.', passToken: 'PASS-YELLW1', checkedIn: false },
+          invitation: baseInv,
+        }}
+      />
+    );
+    expect(document.querySelector('[data-traffic="yellow"]')).toBeInTheDocument();
+
+    rerender(
+      <StayValidityCard
+        data={{
+          trafficColor: 'red',
+          stayStatus: 'EXPIRED',
+          headline: 'STAY EXPIRED',
+          guest: { fullName: 'Abebe B.', passToken: 'PASS-RED123', checkedIn: true },
+          invitation: { ...baseInv, validUntil: new Date(Date.now() - 60000).toISOString() },
+        }}
+      />
+    );
+    expect(document.querySelector('[data-traffic="red"]')).toBeInTheDocument();
   });
 });
 

@@ -1,38 +1,85 @@
-import { useState } from 'react';
-import { Building2, Calendar, CheckCircle2, MapPin, Search, ShieldAlert, ShieldCheck } from 'lucide-react';
+import { useEffect, useState } from 'react';
+import { Search } from 'lucide-react';
 import api from '../services/api';
 import { useI18n } from '../lib/i18nContext';
 import { toUserMessage } from '../lib/errors';
 import Button from '../components/Button';
-import StatusBadge from '../components/StatusBadge';
+import StayValidityCard from '../components/StayValidityCard';
+
+function getPassParam() {
+  if (typeof window === 'undefined') return '';
+  return new URLSearchParams(window.location.search).get('pass') || '';
+}
 
 export default function GuestLookup() {
   const { t } = useI18n();
-  const [query, setQuery] = useState('');
+  const [query, setQuery] = useState(() => getPassParam().toUpperCase());
   const [result, setResult] = useState(null);
-  const [error, setError] = useState('');
-  const [loading, setLoading] = useState(false);
+  const [notFoundError, setNotFoundError] = useState('');
+  const [loading, setLoading] = useState(() => Boolean(getPassParam()));
 
-  const handleLookup = async (e) => {
-    e.preventDefault();
-    setError('');
+  const runLookup = async (raw) => {
+    const trimmed = String(raw || '').trim().toUpperCase();
+    if (!trimmed) return;
+    setNotFoundError('');
     setResult(null);
     setLoading(true);
     try {
-      const trimmed = query.trim().toUpperCase();
       const res = await api.get('/invitations/lookup', { params: { passToken: trimmed } });
       setResult(res.data);
     } catch (err) {
-      setError(toUserMessage(err, 'Pass not found'));
+      const msg = toUserMessage(err, 'Pass not found');
+      setNotFoundError(msg);
+      setResult({
+        trafficColor: 'red',
+        stayStatus: 'INVALID',
+        headline: 'INVALID STAY PASS — NOT FOUND',
+        detail: msg,
+        guest: { fullName: 'Unrecognized Pass ID', passToken: trimmed },
+        invitation: null,
+      });
     } finally {
       setLoading(false);
     }
   };
 
-  const dept = result?.invitation?.departmentId;
+  useEffect(() => {
+    const initial = getPassParam().trim().toUpperCase();
+    if (!initial) return;
+    let active = true;
+    api
+      .get('/invitations/lookup', { params: { passToken: initial } })
+      .then((res) => {
+        if (active) setResult(res.data);
+      })
+      .catch((err) => {
+        if (!active) return;
+        const msg = toUserMessage(err, 'Pass not found');
+        setNotFoundError(msg);
+        setResult({
+          trafficColor: 'red',
+          stayStatus: 'INVALID',
+          headline: 'INVALID STAY PASS — NOT FOUND',
+          detail: msg,
+          guest: { fullName: 'Unrecognized Pass ID', passToken: initial },
+          invitation: null,
+        });
+      })
+      .finally(() => {
+        if (active) setLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  const handleLookup = (e) => {
+    e.preventDefault();
+    void runLookup(query);
+  };
 
   return (
-    <div className="max-w-xl mx-auto">
+    <div className="max-w-xl mx-auto space-y-4">
       <div className="card bg-base-100 border border-base-300 shadow-sm">
         <div className="card-body p-6 gap-4">
           <div>
@@ -55,69 +102,21 @@ export default function GuestLookup() {
             </Button>
           </form>
 
-          {error && (
+          <div className="flex flex-wrap gap-2 text-[11px] text-base-content/70">
+            <span className="badge badge-xs badge-success">GREEN = Valid Stay</span>
+            <span className="badge badge-xs badge-warning">YELLOW = Pending / Expiring Soon</span>
+            <span className="badge badge-xs badge-error">RED = Expired / Denied / Invalid</span>
+          </div>
+
+          {notFoundError && !result && (
             <div role="alert" className="alert alert-error py-2.5 text-sm">
-              <span>{error}</span>
-            </div>
-          )}
-
-          {result?.guest && (
-            <div className="rounded-xl border border-base-300 bg-base-200/60 p-4 space-y-3">
-              <div className="flex items-center justify-between gap-2 flex-wrap">
-                <div className="flex items-center gap-2 font-bold">
-                  {result.welcome ? (
-                    <ShieldCheck className="w-5 h-5 text-success" aria-hidden="true" />
-                  ) : (
-                    <ShieldAlert className="w-5 h-5 text-warning" aria-hidden="true" />
-                  )}
-                  <span>{result.headline}</span>
-                </div>
-                <StatusBadge status={result.invitation?.status || 'pending'} />
-              </div>
-
-              <div className="text-sm space-y-1.5">
-                <div>
-                  <span className="text-base-content/60">Visitor:</span>{' '}
-                  <strong>{result.guest.fullName}</strong>{' '}
-                  <span className="badge badge-primary badge-soft font-mono font-bold ml-1">
-                    {result.guest.passToken}
-                  </span>
-                </div>
-
-                <div className="flex items-center gap-1.5">
-                  <Building2 className="w-4 h-4 text-primary shrink-0" aria-hidden="true" />
-                  <span>
-                    <strong>Department:</strong>{' '}
-                    {dept?.name ? `${dept.name} (${dept.code})` : 'Assigned Department'}
-                  </span>
-                </div>
-
-                {[dept?.building, dept?.floor].filter(Boolean).length > 0 && (
-                  <div className="flex items-center gap-1.5 text-base-content/80">
-                    <MapPin className="w-4 h-4 text-base-content/50 shrink-0" aria-hidden="true" />
-                    <span>{[dept.building, dept.floor].filter(Boolean).join(' • ')}</span>
-                  </div>
-                )}
-
-                {result.invitation?.scheduledDate && (
-                  <div className="flex items-center gap-1.5 text-base-content/80">
-                    <Calendar className="w-4 h-4 text-base-content/50 shrink-0" aria-hidden="true" />
-                    <span>{new Date(result.invitation.scheduledDate).toLocaleString()}</span>
-                  </div>
-                )}
-
-                <div className="flex items-center gap-1.5 text-base-content/80">
-                  <CheckCircle2 className="w-4 h-4 text-base-content/50 shrink-0" aria-hidden="true" />
-                  <span>
-                    <strong>Gate Check-In:</strong>{' '}
-                    {result.guest.checkedIn ? 'Checked In' : 'Not Yet Checked In'}
-                  </span>
-                </div>
-              </div>
+              <span>{notFoundError}</span>
             </div>
           )}
         </div>
       </div>
+
+      <StayValidityCard data={result} />
     </div>
   );
 }

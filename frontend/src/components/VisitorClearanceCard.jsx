@@ -1,53 +1,34 @@
 import {
+  AlertTriangle,
   Building2,
-  CheckCircle2,
+  CalendarCheck,
   Clock,
   Fingerprint,
   MapPin,
-  RotateCcw,
   ShieldAlert,
   ShieldCheck,
   User,
-  XCircle,
 } from 'lucide-react';
 import Button from './Button';
 import { useI18n } from '../lib/i18nContext';
 
-const CLEARANCE_STYLE = {
-  WELCOME: {
-    alertClass: 'alert-success border-success/40 bg-success/10 text-base-content',
+const TRAFFIC_THEME = {
+  green: {
+    cardBorder: 'border-2 border-success',
+    headerClass: 'bg-success text-success-content',
     badgeClass: 'badge-success',
-    bannerText: 'WELCOME TO PREMISE — CLEARED FOR ENTRY',
     Icon: ShieldCheck,
   },
-  ALREADY_CHECKED_IN: {
-    alertClass: 'alert-info border-info/40 bg-info/10 text-base-content',
-    badgeClass: 'badge-info',
-    bannerText: 'ALREADY CHECKED IN',
-    Icon: CheckCircle2,
-  },
-  PENDING: {
-    alertClass: 'alert-warning border-warning/40 bg-warning/10 text-base-content',
+  yellow: {
+    cardBorder: 'border-2 border-warning',
+    headerClass: 'bg-warning text-warning-content',
     badgeClass: 'badge-warning',
-    bannerText: 'PENDING APPROVAL — HOLD AT GATE',
-    Icon: Clock,
+    Icon: AlertTriangle,
   },
-  SENT_BACK: {
-    alertClass: 'alert-warning border-warning/40 bg-warning/10 text-base-content',
-    badgeClass: 'badge-warning badge-outline',
-    bannerText: 'NOT CLEARED — SENT BACK TO DEPARTMENT',
-    Icon: RotateCcw,
-  },
-  DENIED: {
-    alertClass: 'alert-error border-error/40 bg-error/10 text-base-content',
+  red: {
+    cardBorder: 'border-2 border-error',
+    headerClass: 'bg-error text-error-content',
     badgeClass: 'badge-error',
-    bannerText: 'NOT WELCOME — ENTRY DENIED',
-    Icon: XCircle,
-  },
-  NOT_FOUND: {
-    alertClass: 'alert-neutral border-base-300 bg-base-200 text-base-content',
-    badgeClass: 'badge-neutral',
-    bannerText: 'NO ACTIVE INVITATION — REQUEST ENTRY',
     Icon: ShieldAlert,
   },
 };
@@ -63,31 +44,38 @@ export default function VisitorClearanceCard({
   const { t } = useI18n();
   if (!verdict) return null;
 
-  const cfg = CLEARANCE_STYLE[verdict.clearance] || CLEARANCE_STYLE.NOT_FOUND;
+  const derivedColor =
+    verdict.trafficColor ||
+    (verdict.clearance === 'WELCOME' || verdict.clearance === 'ALREADY_CHECKED_IN'
+      ? 'green'
+      : verdict.clearance === 'PENDING' || verdict.clearance === 'SENT_BACK'
+        ? 'yellow'
+        : 'red');
+
+  const cfg = TRAFFIC_THEME[derivedColor] || TRAFFIC_THEME.red;
   const { Icon } = cfg;
   const guest = verdict.guest || {};
   const invitation = verdict.invitation || null;
   const dept = invitation?.departmentId || null;
 
   return (
-    <div className="card bg-base-100 border border-base-300 shadow-sm overflow-hidden">
-      {/* Top Status Banner */}
-      <div className={`px-5 py-3.5 border-b border-base-300 flex flex-wrap items-center justify-between gap-2 ${cfg.alertClass}`}>
+    <div data-traffic={derivedColor} className={`card bg-base-100 shadow-sm overflow-hidden ${cfg.cardBorder}`}>
+      {/* Traffic-Light Status Banner */}
+      <div className={`px-5 py-3.5 flex flex-wrap items-center justify-between gap-2 ${cfg.headerClass}`}>
         <div className="flex items-center gap-2.5 font-bold text-sm sm:text-base">
           <Icon className="w-5 h-5 shrink-0" aria-hidden="true" />
-          <span>{verdict.headline || cfg.bannerText}</span>
+          <span>{verdict.headline || 'VISITOR STATUS'}</span>
         </div>
-        <span className={`badge ${cfg.badgeClass} font-bold`}>
-          {verdict.welcome ? t('allowedIn') : verdict.clearance === 'ALREADY_CHECKED_IN' ? 'INSIDE' : t('holdDoNotAdmit')}
+        <span className="badge badge-neutral font-bold">
+          {verdict.welcome ? t('allowedIn') : verdict.stayStatus || (derivedColor === 'green' ? 'VALID' : derivedColor === 'yellow' ? 'PENDING / CHECK' : t('holdDoNotAdmit'))}
         </span>
       </div>
 
-      {/* Body: Photo + Identity + Department Details */}
+      {/* Body: Photo + Identity + Stay Dates + Department */}
       <div className="card-body p-5 gap-4">
         {verdict.detail && <p className="text-sm text-base-content/80">{verdict.detail}</p>}
 
         <div className="flex flex-col sm:flex-row gap-4 items-start">
-          {/* Visitor Photo (from Fayda QR or stored profile) */}
           <div className="w-24 h-28 rounded-xl border border-base-300 bg-base-200 overflow-hidden shrink-0 flex items-center justify-center">
             {guest.photoDataUrl ? (
               <img
@@ -103,7 +91,6 @@ export default function VisitorClearanceCard({
             )}
           </div>
 
-          {/* Identity Fields */}
           <div className="flex-1 min-w-0 space-y-2 w-full">
             <div className="flex flex-wrap items-center gap-2">
               <h3 className="text-lg font-bold truncate">{guest.fullName || 'Unknown Visitor'}</h3>
@@ -149,14 +136,14 @@ export default function VisitorClearanceCard({
           </div>
         </div>
 
-        {/* Target Department & Visit Details */}
+        {/* Target Department & Approved / Valid-Until Dates */}
         {invitation && (
-          <div className="rounded-xl bg-base-200/70 border border-base-300 p-3.5 grid grid-cols-1 sm:grid-cols-2 gap-2 text-sm">
+          <div className="rounded-xl bg-base-200/70 border border-base-300 p-3.5 grid grid-cols-1 sm:grid-cols-2 gap-3 text-sm">
             <div className="flex items-start gap-2">
               <Building2 className="w-4 h-4 text-primary shrink-0 mt-0.5" aria-hidden="true" />
               <div>
                 <div className="text-xs uppercase tracking-wide text-base-content/60 font-semibold">
-                  Destination Department
+                  {t('destDept')}
                 </div>
                 <div className="font-semibold">
                   {dept?.name || 'Department'} {dept?.code ? `(${dept.code})` : ''}
@@ -172,18 +159,44 @@ export default function VisitorClearanceCard({
 
             <div>
               <div className="text-xs uppercase tracking-wide text-base-content/60 font-semibold">
-                Visit Details
+                {t('visitDetails')}
               </div>
               <div className="font-medium">{invitation.purpose}</div>
               <div className="text-xs text-base-content/70 mt-0.5">
-                Host: {invitation.createdByName || 'Staff'} •{' '}
-                {invitation.scheduledDate ? new Date(invitation.scheduledDate).toLocaleString() : ''}
+                Host: {invitation.createdByName || 'Staff'}
+              </div>
+            </div>
+
+            <div className="flex items-start gap-2">
+              <CalendarCheck className="w-4 h-4 text-primary shrink-0 mt-0.5" aria-hidden="true" />
+              <div>
+                <div className="text-xs uppercase tracking-wide text-base-content/60 font-semibold">
+                  Approved Date
+                </div>
+                <div className="font-mono text-xs">
+                  {invitation.reviewedAt
+                    ? new Date(invitation.reviewedAt).toLocaleString()
+                    : invitation.scheduledDate
+                      ? new Date(invitation.scheduledDate).toLocaleString()
+                      : 'Pending'}
+                </div>
+              </div>
+            </div>
+
+            <div className="flex items-start gap-2">
+              <Clock className="w-4 h-4 text-primary shrink-0 mt-0.5" aria-hidden="true" />
+              <div>
+                <div className="text-xs uppercase tracking-wide text-base-content/60 font-semibold">
+                  Stay Valid Until
+                </div>
+                <div className="font-mono text-xs">
+                  {invitation.validUntil ? new Date(invitation.validUntil).toLocaleString() : '—'}
+                </div>
               </div>
             </div>
           </div>
         )}
 
-        {/* Action Footer */}
         <div className="flex flex-wrap gap-2 justify-end pt-1">
           {verdict.welcome && canCheckIn && guest._id && (
             <Button variant="success" loading={checkingIn} onClick={() => onCheckIn?.(guest, verdict)}>

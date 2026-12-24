@@ -1,26 +1,41 @@
+import { CheckCircle2, Clock, RotateCcw, XCircle } from 'lucide-react';
+
+const STATUS_MAP = {
+  pending: {
+    badgeClass: 'badge-warning',
+    label: 'Pending Review',
+    Icon: Clock,
+  },
+  approved: {
+    badgeClass: 'badge-success',
+    label: 'Approved',
+    Icon: CheckCircle2,
+  },
+  sent_back: {
+    badgeClass: 'badge-warning badge-outline',
+    label: 'Sent Back',
+    Icon: RotateCcw,
+  },
+  rejected: {
+    badgeClass: 'badge-error',
+    label: 'Denied',
+    Icon: XCircle,
+  },
+};
+
 export default function StatusBadge({ status = 'pending' }) {
   const norm = String(status).toLowerCase();
-  const styles = {
-    pending: { bg: '#fef3c7', color: '#92400e', label: 'PENDING REVIEW' },
-    approved: { bg: '#dcfce7', color: '#166534', label: 'APPROVED' },
-    sent_back: { bg: '#ffedd5', color: '#9a3412', label: 'SENT BACK' },
-    rejected: { bg: '#fee2e2', color: '#991b1b', label: 'REJECTED' },
+  const cfg = STATUS_MAP[norm] || {
+    badgeClass: 'badge-ghost',
+    label: norm.toUpperCase(),
+    Icon: Clock,
   };
-  const cfg = styles[norm] || { bg: '#e5e7eb', color: '#374151', label: norm.toUpperCase() };
+  const { Icon } = cfg;
 
   return (
-    <span
-      style={{
-        backgroundColor: cfg.bg,
-        color: cfg.color,
-        padding: '0.2rem 0.65rem',
-        borderRadius: '999px',
-        fontSize: '0.75rem',
-        fontWeight: 700,
-        whiteSpace: 'nowrap',
-      }}
-    >
-      {cfg.label}
+    <span className={`badge ${cfg.badgeClass} gap-1.5 font-semibold whitespace-nowrap py-3 px-2.5`}>
+      <Icon className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+      <span>{cfg.label}</span>
     </span>
   );
 }

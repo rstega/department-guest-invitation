@@ -4,3 +4,6 @@ build/
 .env
 .env.local
 .DS_Store
+frontend/public/tesseract/worker.min.js
+frontend/public/tesseract/*.wasm.js
+frontend/public/tesseract/eng.traineddata

@@ -1,98 +1,158 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
+import { BookOpen, QrCode, Search } from 'lucide-react';
 import api from '../services/api';
-import StatusBadge from '../components/StatusBadge';
+import { useI18n } from '../lib/i18nContext';
+import { toUserMessage } from '../lib/errors';
+import Button from '../components/Button';
+import StayValidityCard from '../components/StayValidityCard';
+import IdCaptureModal from '../components/scanners/IdCaptureModal';
+
+function getPassParam() {
+  if (typeof window === 'undefined') return '';
+  return new URLSearchParams(window.location.search).get('pass') || '';
+}
 
 export default function GuestLookup() {
-  const [query, setQuery] = useState('');
+  const { t } = useI18n();
+  const [query, setQuery] = useState(() => getPassParam().toUpperCase());
   const [result, setResult] = useState(null);
-  const [error, setError] = useState('');
-  const [loading, setLoading] = useState(false);
+  const [notFoundError, setNotFoundError] = useState('');
+  const [loading, setLoading] = useState(() => Boolean(getPassParam()));
+  const [scanMode, setScanMode] = useState(null);
 
-  const handleLookup = async (e) => {
-    e.preventDefault();
-    setError('');
+  const runLookupParams = async (params, displayLabel = '') => {
+    setNotFoundError('');
     setResult(null);
     setLoading(true);
     try {
-      const trimmed = query.trim();
-      const isToken = trimmed.toUpperCase().startsWith('PASS-');
-      const params = isToken ? { passToken: trimmed } : { phoneNumber: trimmed };
       const res = await api.get('/invitations/lookup', { params });
       setResult(res.data);
     } catch (err) {
-      setError(err.response?.data?.message || 'Pass not found');
+      const msg = toUserMessage(err, 'Pass not found');
+      setNotFoundError(msg);
+      setResult({
+        trafficColor: 'red',
+        stayStatus: 'INVALID',
+        headline: 'INVALID STAY PASS — NOT FOUND',
+        detail: msg,
+        guest: { fullName: displayLabel || 'Unrecognized Visitor', passToken: params.passToken || '' },
+        invitation: null,
+      });
     } finally {
       setLoading(false);
     }
   };
 
-  const dept = result?.invitation?.departmentId;
+  useEffect(() => {
+    const initial = getPassParam().trim().toUpperCase();
+    if (!initial) return;
+    let active = true;
+    api
+      .get('/invitations/lookup', { params: { passToken: initial } })
+      .then((res) => {
+        if (active) setResult(res.data);
+      })
+      .catch((err) => {
+        if (!active) return;
+        const msg = toUserMessage(err, 'Pass not found');
+        setNotFoundError(msg);
+        setResult({
+          trafficColor: 'red',
+          stayStatus: 'INVALID',
+          headline: 'INVALID STAY PASS — NOT FOUND',
+          detail: msg,
+          guest: { fullName: 'Unrecognized Pass ID', passToken: initial },
+          invitation: null,
+        });
+      })
+      .finally(() => {
+        if (active) setLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  const handleLookup = (e) => {
+    e.preventDefault();
+    const raw = query.trim();
+    if (!raw) return;
+    if (/^PASS-/i.test(raw)) {
+      void runLookupParams({ passToken: raw.toUpperCase() }, raw.toUpperCase());
+    } else {
+      void runLookupParams({ query: raw }, raw);
+    }
+  };
+
+  const handleScanned = (data) => {
+    if (data.idType === 'fayda' && data.rawCredential) {
+      void runLookupParams({ faydaQrText: data.rawCredential }, data.fullName);
+    } else {
+      void runLookupParams(
+        { idNumber: data.idNumber || '', fullName: data.fullName || '' },
+        data.fullName || data.idNumber
+      );
+    }
+  };
 
   return (
-    <div className="card" style={{ maxWidth: '640px', margin: '0 auto' }}>
-      <h2 style={{ marginTop: 0 }}>Guest Pass &amp; Destination Lookup</h2>
-      <p style={{ color: 'var(--muted)', fontSize: '0.9rem' }}>
-        Enter your phone number or issued <code>PASS-...</code> code to see your approval status and target department.
-      </p>
-
-      <form onSubmit={handleLookup}>
-        <label>Phone Number or Pass Code</label>
-        <input
-          value={query}
-          onChange={(e) => setQuery(e.target.value)}
-          placeholder="+2519... or PASS-XXXXXX"
-          required
-        />
-        <button type="submit" style={{ marginTop: '0.85rem' }} disabled={loading}>
-          {loading ? 'Searching...' : 'Look Up Pass'}
-        </button>
-      </form>
-
-      {error && <div className="error-msg" style={{ marginTop: '0.9rem' }}>{error}</div>}
-
-      {result?.guest && (
-        <div className="inv-card" style={{ marginTop: '1rem' }}>
-          <div className="inv-header">
+    <div className="max-w-xl mx-auto space-y-4">
+      <div className="card bg-base-100 border border-base-300 shadow-sm">
+        <div className="card-body p-6 gap-4">
+          <div className="flex flex-wrap items-start justify-between gap-3">
             <div>
-              <strong>{result.guest.fullName}</strong>
-              <div style={{ fontSize: '0.85rem', color: 'var(--muted)' }}>
-                Phone: {result.guest.phoneNumber}
-              </div>
+              <h2 className="text-xl font-bold">{t('lookupTitle')}</h2>
+              <p className="text-sm text-base-content/70 mt-1">{t('lookupHint')}</p>
             </div>
-            <StatusBadge status={result.invitation?.status || 'pending'} />
+            <div className="flex flex-wrap gap-1.5">
+              <Button size="sm" variant="primary" onClick={() => setScanMode('fayda')}>
+                <QrCode className="w-4 h-4" />
+                {t('scanFayda')}
+              </Button>
+              <Button size="sm" variant="secondary" onClick={() => setScanMode('passport')}>
+                <BookOpen className="w-4 h-4" />
+                {t('scanPassport')}
+              </Button>
+            </div>
           </div>
 
-          <p style={{ margin: '0.65rem 0 0.25rem' }}>
-            <strong>Pass Code:</strong>{' '}
-            {result.guest.passToken ? (
-              <span className="token-badge">{result.guest.passToken}</span>
-            ) : (
-              'Pending Gatekeeper Approval'
-            )}
-          </p>
-          <p style={{ margin: '0.25rem 0' }}>
-            <strong>Destination Department:</strong>{' '}
-            {dept?.name ? `${dept.name} (${dept.code})` : 'Assigned Department'}
-            {[dept?.building, dept?.floor].filter(Boolean).length > 0 &&
-              ` — ${[dept.building, dept.floor].filter(Boolean).join(', ')}`}
-          </p>
-          {result.invitation?.purpose && (
-            <p style={{ margin: '0.25rem 0' }}>
-              <strong>Purpose:</strong> {result.invitation.purpose}
-            </p>
+          <form onSubmit={handleLookup} className="flex flex-col sm:flex-row gap-2">
+            <input
+              type="text"
+              className="input input-bordered flex-1"
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+              placeholder="PASS-XXXXXX, Phone, Full Name, or FIN / Passport #"
+              required
+            />
+            <Button type="submit" loading={loading}>
+              <Search className="w-4 h-4" aria-hidden="true" />
+              <span>{t('checkPass')}</span>
+            </Button>
+          </form>
+
+          <div className="flex flex-wrap gap-2 text-[11px] text-base-content/70">
+            <span className="badge badge-xs badge-success">GREEN = Valid Stay</span>
+            <span className="badge badge-xs badge-warning">YELLOW = Pending / Expiring Soon</span>
+            <span className="badge badge-xs badge-error">RED = Expired / Denied / Invalid</span>
+          </div>
+
+          {notFoundError && !result && (
+            <div role="alert" className="alert alert-error py-2.5 text-sm">
+              <span>{notFoundError}</span>
+            </div>
           )}
-          {result.invitation?.scheduledDate && (
-            <p style={{ margin: '0.25rem 0' }}>
-              <strong>Scheduled Visit:</strong>{' '}
-              {new Date(result.invitation.scheduledDate).toLocaleString()}
-            </p>
-          )}
-          <p style={{ margin: '0.25rem 0' }}>
-            <strong>Gate Check-In Status:</strong>{' '}
-            {result.guest.checkedIn ? 'Checked In' : 'Not Yet Checked In'}
-          </p>
         </div>
-      )}
+      </div>
+
+      <StayValidityCard data={result} />
+
+      <IdCaptureModal
+        open={Boolean(scanMode)}
+        initialMode={scanMode || 'fayda'}
+        onClose={() => setScanMode(null)}
+        onCaptured={handleScanned}
+      />
     </div>
   );
 }

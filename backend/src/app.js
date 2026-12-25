@@ -4,7 +4,7 @@ const helmet = require('helmet');
 const rateLimit = require('express-rate-limit');
 const { toNodeHandler } = require('better-auth/node');
 const { allowedOrigins, env } = require('./config/env');
-const { createAuthMiddleware } = require('./middleware/auth');
+const { createAuthMiddleware, resolveSession } = require('./middleware/auth');
 const { createAdminRoutes } = require('./routes/adminRoutes');
 const { createInvitationRoutes } = require('./routes/invitationRoutes');
 const { createHistoryRoutes } = require('./routes/historyRoutes');
@@ -103,6 +103,23 @@ function createApp({ getDb, getAuth }) {
   });
 
   const requireAuth = createAuthMiddleware(getAuth);
+
+  // Passive session check returning 200 so unauthenticated page loads avoid 401 console noise
+  app.get('/api/session', async (req, res) => {
+    const result = await resolveSession(req, getAuth);
+    if (result.status === 'authenticated') {
+      return res.json({
+        authenticated: true,
+        user: result.user,
+        permissions: result.permissions,
+      });
+    }
+    return res.json({
+      authenticated: false,
+      user: null,
+      permissions: {},
+    });
+  });
 
   app.get('/api/me', requireAuth, (req, res) => {
     res.json({

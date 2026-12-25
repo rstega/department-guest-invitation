@@ -43,38 +43,43 @@ async function resolveUserPermissions(roleSlug) {
 }
 
 /**
- * Hydrate req.user & req.permissions from Better Auth session OR active Gate Guard Kiosk session.
+ * Resolve the current Better Auth or Gate Guard Kiosk session without sending a response.
+ * Never throws: logs unexpected errors and returns `{ status: 'error' }`.
  */
-function createAuthMiddleware(getAuth) {
-  return async function requireAuth(req, res, next) {
-    try {
-      const auth = getAuth();
-      const sessionData = await auth.api.getSession({
-        headers: fromNodeHeaders(req.headers),
-      });
+async function resolveSession(req, getAuth) {
+  try {
+    const auth = getAuth();
+    const sessionData = await auth.api.getSession({
+      headers: fromNodeHeaders(req.headers),
+    });
 
-      if (sessionData?.user) {
-        const rawUser = sessionData.user;
-        if (rawUser.banned || rawUser.isActive === false) {
-          return res.status(403).json({
-            code: 'ACCOUNT_DISABLED',
-            message: 'Your staff account has been deactivated.',
+    if (sessionData?.user) {
+      const rawUser = sessionData.user;
+      if (rawUser.banned || rawUser.isActive === false) {
+        return { status: 'disabled' };
+      }
+
+      const effectiveRole = rawUser.customRole || rawUser.role || 'user';
+      const { roleSlug, roleName, permissions } = await resolveUserPermissions(effectiveRole);
+
+      let department = null;
+      if (rawUser.departmentId) {
+        department = await Department.findById(rawUser.departmentId)
+          .select('name code building floor botChatId')
+          .lean()
+          .catch((err) => {
+            console.error('[Auth] Failed to populate user department', {
+              departmentId: String(rawUser.departmentId),
+              message: err?.message,
+            });
+            return null;
           });
-        }
+      }
 
-        const effectiveRole = rawUser.customRole || rawUser.role || 'user';
-        const { roleSlug, roleName, permissions } = await resolveUserPermissions(effectiveRole);
-
-        let department = null;
-        if (rawUser.departmentId) {
-          department = await Department.findById(rawUser.departmentId)
-            .select('name code building floor botChatId')
-            .lean()
-            .catch(() => null);
-        }
-
-        req.authSession = sessionData.session;
-        req.user = {
+      return {
+        status: 'authenticated',
+        authSession: sessionData.session,
+        user: {
           id: rawUser.id,
           _id: rawUser.id,
           name: rawUser.name,
@@ -87,23 +92,26 @@ function createAuthMiddleware(getAuth) {
           departmentId: department,
           isActive: rawUser.isActive !== false,
           isGuardKioskSession: false,
-        };
-        req.permissions = permissions;
-        return next();
-      }
+        },
+        permissions,
+      };
+    }
 
-      // Fall back to active Gate Guard PIN Kiosk session cookie
-      const cookies = parseCookies(req.headers.cookie);
-      const guardPayload = verifyKioskSession(cookies.gbi_guard_session);
-      if (guardPayload?.guardId && guardPayload?.terminalId) {
-        const [guard, terminal] = await Promise.all([
-          SecurityGuard.findById(guardPayload.guardId).lean(),
-          GateTerminalToken.findById(guardPayload.terminalId).lean(),
-        ]);
-        const terminalValid =
-          terminal && !terminal.revokedAt && new Date(terminal.expiresAt).getTime() > Date.now();
-        if (guard && guard.isActive && terminalValid) {
-          req.user = {
+    // Fall back to active Gate Guard PIN Kiosk session cookie
+    const cookies = parseCookies(req.headers.cookie);
+    const guardPayload = verifyKioskSession(cookies.gbi_guard_session);
+    if (guardPayload?.guardId && guardPayload?.terminalId) {
+      const [guard, terminal] = await Promise.all([
+        SecurityGuard.findById(guardPayload.guardId).lean(),
+        GateTerminalToken.findById(guardPayload.terminalId).lean(),
+      ]);
+      const terminalValid =
+        terminal && !terminal.revokedAt && new Date(terminal.expiresAt).getTime() > Date.now();
+      if (guard && guard.isActive && terminalValid) {
+        return {
+          status: 'authenticated',
+          authSession: null,
+          user: {
             id: `guard:${guard._id}`,
             _id: String(guard._id),
             guardId: String(guard._id),
@@ -120,22 +128,55 @@ function createAuthMiddleware(getAuth) {
             isGuardKioskSession: true,
             terminalLabel: terminal.label,
             terminalExpiresAt: terminal.expiresAt,
-          };
-          req.permissions = KIOSK_GUARD_PERMISSIONS;
-          return next();
-        }
+          },
+          permissions: KIOSK_GUARD_PERMISSIONS,
+        };
       }
+    }
 
-      return res.status(401).json({
-        code: 'UNAUTHORIZED',
-        message: 'Authentication required. Please sign in.',
+    return { status: 'unauthenticated' };
+  } catch (err) {
+    console.error('[Auth] Session resolution failed', {
+      method: req.method,
+      path: req.originalUrl,
+      message: err?.message,
+    });
+    return { status: 'error' };
+  }
+}
+
+/**
+ * Hydrate req.user & req.permissions from Better Auth session OR active Gate Guard Kiosk session.
+ */
+function createAuthMiddleware(getAuth) {
+  return async function requireAuth(req, res, next) {
+    const result = await resolveSession(req, getAuth);
+
+    if (result.status === 'authenticated') {
+      req.authSession = result.authSession;
+      req.user = result.user;
+      req.permissions = result.permissions;
+      return next();
+    }
+
+    if (result.status === 'disabled') {
+      return res.status(403).json({
+        code: 'ACCOUNT_DISABLED',
+        message: 'Your staff account has been deactivated.',
       });
-    } catch {
+    }
+
+    if (result.status === 'error') {
       return res.status(401).json({
         code: 'UNAUTHORIZED',
         message: 'Invalid or expired session. Please sign in again.',
       });
     }
+
+    return res.status(401).json({
+      code: 'UNAUTHORIZED',
+      message: 'Authentication required. Please sign in.',
+    });
   };
 }
 
@@ -174,6 +215,7 @@ function requireAnyPermission(checks) {
 module.exports = {
   KIOSK_GUARD_PERMISSIONS,
   resolveUserPermissions,
+  resolveSession,
   createAuthMiddleware,
   requirePermission,
   requireAnyPermission,

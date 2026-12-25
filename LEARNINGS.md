@@ -41,3 +41,27 @@ Living architectural log, library evaluations, and gotchas for the **Department 
 - Keep Mongoose for domain collections (`Department`, `Invitation`, `GuestMember`, `AuditLog`, `Role`, `BotSettings`, `NotificationLog`) and use `mongodbAdapter` via the same MongoDB connection for Better Auth (`user`, `session`, `account`, `verification`).
 - Use Vite + Tailwind CSS + DaisyUI + `lucide-react` + `vitest` + `@testing-library/react` in `frontend`.
 - Keep all shared domain logic (RBAC permission catalog, Fayda parser, MRZ parser) cleanly mirrored/shared and covered by unit & integration tests.
+
+---
+
+## 2026-12-25 — Session Hydration (`/api/session`) & API Base URL Normalization
+
+**Goal:** Eliminate unauthenticated `401` console noise on initial app load and prevent `404` errors on `/me` when `VITE_API_URL` omits `/api`.
+
+### Edge cases & gotchas discovered
+
+- Calling protected `GET /api/me` on mount in `App.jsx` logs `401 (Unauthorized)` in the browser console on every signed-out visit (twice in dev under React `StrictMode`).
+- `frontend/src/services/api.js` expects `VITE_API_URL` to end with `/api`, while `frontend/src/lib/authClient.js` expects `VITE_BACKEND_URL` **without** `/api`. Setting `VITE_API_URL` to a bare origin turns `api.get('/me')` into a `404` on `/me`.
+- `backend/src/middleware/auth.js` previously had a bare `catch {}` that swallowed unexpected session resolution errors as `401`.
+
+### Decision
+
+- Extract `resolveSession(req, getAuth)` in `backend/src/middleware/auth.js` and log unexpected failures before returning `{ status: 'error' }`.
+- Add passive `GET /api/session` returning `200 { authenticated, user, permissions }` (for both Better Auth and Guard Kiosk cookies), matching the existing `GET /api/guards/kiosk/status` pattern, while keeping `GET /api/me` strictly `401` for protected callers.
+- Switch `App.jsx` session hydration to `GET /api/session` with `AbortController` cleanup.
+- Add `normalizeApiBaseUrl()` in `frontend/src/services/api.js` and document `VITE_API_URL` vs `VITE_BACKEND_URL` in `frontend/.env.example`.
+
+### Follow-ups
+
+- Migrate `backend/.env` from `JWT_SECRET` to `BETTER_AUTH_SECRET` / `BETTER_AUTH_URL` / `FRONTEND_ORIGIN` / `ENCRYPTION_KEY` before deploying with `NODE_ENV=production`.
+- Switch `express-rate-limit` import in `backend/src/app.js` to the named `{ rateLimit }` export to remove the deprecation warning.

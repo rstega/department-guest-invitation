@@ -171,6 +171,27 @@ describe('Integration: Better Auth, RBAC, Fayda Verify, Door Request & History',
     return agent;
   }
 
+  it('returns 200 authenticated:false on /api/session and 401 on /api/me when signed out, and 200 on both when signed in', async () => {
+    const anonSession = await request(app).get('/api/session');
+    expect(anonSession.status).toBe(200);
+    expect(anonSession.body).toEqual({ authenticated: false, user: null, permissions: {} });
+
+    const anonMe = await request(app).get('/api/me');
+    expect(anonMe.status).toBe(401);
+
+    const leadAgent = await loginAs('+251900000002', 'lead1234');
+    const authSession = await leadAgent.get('/api/session');
+    expect(authSession.status).toBe(200);
+    expect(authSession.body.authenticated).toBe(true);
+    expect(authSession.body.user.role).toBe('department_lead');
+    expect(authSession.body.permissions.invitation).toContain('create');
+
+    const authMe = await leadAgent.get('/api/me');
+    expect(authMe.status).toBe(200);
+    expect(authMe.body.user.role).toBe('department_lead');
+    expect(authMe.body.permissions.invitation).toContain('create');
+  });
+
   it('rejects unauthenticated requests with 401', async () => {
     const res = await request(app).get('/api/invitations');
     expect(res.status).toBe(401);
@@ -412,6 +433,9 @@ describe('Integration: Better Auth, RBAC, Fayda Verify, Door Request & History',
     // Lead Security's Better Auth session is now signed out, while terminal cookie unlocks kiosk
     const meAfterSwitch = await secAgent.get('/api/me');
     expect(meAfterSwitch.status).toBe(401);
+    const sessionAfterSwitch = await secAgent.get('/api/session');
+    expect(sessionAfterSwitch.status).toBe(200);
+    expect(sessionAfterSwitch.body.authenticated).toBe(false);
 
     const unlockedStatus = await secAgent.get('/api/guards/kiosk/status');
     expect(unlockedStatus.status).toBe(200);
@@ -433,6 +457,11 @@ describe('Integration: Better Auth, RBAC, Fayda Verify, Door Request & History',
     expect(goodPin.status).toBe(200);
     expect(goodPin.body.user.isGuardKioskSession).toBe(true);
     expect(goodPin.body.permissions.gate).toContain('verify');
+
+    const kioskSession = await secAgent.get('/api/session');
+    expect(kioskSession.status).toBe(200);
+    expect(kioskSession.body.authenticated).toBe(true);
+    expect(kioskSession.body.user.isGuardKioskSession).toBe(true);
 
     // Guard can verify visitors, but CANNOT access admin routes
     const gateAccess = await secAgent.get('/api/departments');

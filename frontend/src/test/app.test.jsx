@@ -1,15 +1,22 @@
 import { describe, it, expect, vi } from 'vitest';
 import { render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+
+vi.mock('../lib/zbar', () => ({
+  decodeQrFile: vi.fn(),
+  startCameraQrScanner: vi.fn(),
+}));
 import Button from '../components/Button';
 import ErrorBoundary from '../components/ErrorBoundary';
 import VisitorClearanceCard from '../components/VisitorClearanceCard';
 import StayValidityCard from '../components/StayValidityCard';
 import Login from '../pages/Login';
+import App from '../App';
 import Navbar from '../components/Navbar';
 import { LanguageProvider } from '../lib/i18n';
 import { parseFaydaQr } from '../lib/fayda';
 import { parseMrz } from '../lib/mrz';
+import api, { normalizeApiBaseUrl } from '../services/api';
 
 const SAMPLE_FAYDA =
   'UklGRh4AAABXRUJQVlA4TBEAAAAvAAAAAAfQ__73v_-BiOh_AAA:DLT:Selamawit Tadesse:V:1:G:F:A:FIN445566:D:1994/08/21:SIGN:jwt';
@@ -241,5 +248,41 @@ describe('Login page & Amharic + Responsive Navbar', () => {
     const historyBtns = screen.getAllByRole('button', { name: /history/i });
     await user.click(historyBtns[0]);
     expect(setActiveTab).toHaveBeenCalledWith('history');
+  });
+});
+
+describe('API base URL normalization', () => {
+  it('defaults to /api when unset or blank', () => {
+    expect(normalizeApiBaseUrl(undefined)).toBe('/api');
+    expect(normalizeApiBaseUrl('')).toBe('/api');
+    expect(normalizeApiBaseUrl('   ')).toBe('/api');
+  });
+
+  it('appends /api when omitted and avoids duplicating it', () => {
+    expect(normalizeApiBaseUrl('http://localhost:5000')).toBe('http://localhost:5000/api');
+    expect(normalizeApiBaseUrl('https://example.com/')).toBe('https://example.com/api');
+    expect(normalizeApiBaseUrl('https://example.com/api')).toBe('https://example.com/api');
+    expect(normalizeApiBaseUrl('https://example.com/api/')).toBe('https://example.com/api');
+    expect(normalizeApiBaseUrl('/api')).toBe('/api');
+    expect(normalizeApiBaseUrl('/api/')).toBe('/api');
+  });
+});
+
+describe('App session hydration', () => {
+  it('hydrates via /session (not /me) and renders Login when unauthenticated', async () => {
+    const getSpy = vi.spyOn(api, 'get').mockResolvedValueOnce({
+      data: { authenticated: false, user: null, permissions: {} },
+    });
+
+    render(<App />);
+
+    expect(await screen.findByRole('button', { name: /sign in/i })).toBeInTheDocument();
+    expect(getSpy).toHaveBeenCalledWith(
+      '/session',
+      expect.objectContaining({ signal: expect.any(AbortSignal) })
+    );
+    expect(getSpy).not.toHaveBeenCalledWith('/me');
+
+    getSpy.mockRestore();
   });
 });

@@ -75,32 +75,42 @@ function AppShell() {
 
   const hydrateSession = useCallback(async () => {
     try {
-      const res = await api.get('/me');
-      const { user, permissions } = res.data;
-      setSessionState({ loading: false, user, permissions });
-      setActiveTab(resolveDefaultTab(permissions));
+      const res = await api.get('/session');
+      if (res.data?.authenticated && res.data.user) {
+        const { user, permissions } = res.data;
+        setSessionState({ loading: false, user, permissions });
+        setActiveTab(resolveDefaultTab(permissions));
+      } else {
+        setSessionState({ loading: false, user: null, permissions: {} });
+      }
     } catch {
       setSessionState({ loading: false, user: null, permissions: {} });
     }
   }, []);
 
   useEffect(() => {
-    let active = true;
+    const controller = new AbortController();
     api
-      .get('/me')
+      .get('/session', { signal: controller.signal })
       .then((res) => {
-        if (!active) return;
-        const { user, permissions } = res.data;
-        setSessionState({ loading: false, user, permissions });
-        if (!isInitialLookupPath()) {
-          setActiveTab(resolveDefaultTab(permissions));
+        if (controller.signal.aborted) return;
+        if (res.data?.authenticated && res.data.user) {
+          const { user, permissions } = res.data;
+          setSessionState({ loading: false, user, permissions });
+          if (!isInitialLookupPath()) {
+            setActiveTab(resolveDefaultTab(permissions));
+          }
+        } else {
+          setSessionState({ loading: false, user: null, permissions: {} });
         }
       })
       .catch(() => {
-        if (active) setSessionState({ loading: false, user: null, permissions: {} });
+        if (!controller.signal.aborted) {
+          setSessionState({ loading: false, user: null, permissions: {} });
+        }
       });
     return () => {
-      active = false;
+      controller.abort();
     };
   }, []);
 

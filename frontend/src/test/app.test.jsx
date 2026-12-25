@@ -203,6 +203,11 @@ describe('Login page & Amharic + Responsive Navbar', () => {
       </LanguageProvider>
     );
 
+    expect(screen.getByRole('img', { name: /gbi visitor portal logo/i })).toHaveAttribute(
+      'src',
+      '/logo.png'
+    );
+
     const toggle = screen.getByRole('button', { name: /show password/i });
     await user.click(toggle);
     expect(screen.getByRole('button', { name: /hide password/i })).toBeInTheDocument();
@@ -243,6 +248,9 @@ describe('Login page & Amharic + Responsive Navbar', () => {
         />
       </LanguageProvider>
     );
+
+    const navLogos = document.querySelectorAll('img[src="/logo.png"]');
+    expect(navLogos.length).toBeGreaterThanOrEqual(2);
 
     await user.click(screen.getByRole('button', { name: /open navigation menu/i }));
     const historyBtns = screen.getAllByRole('button', { name: /history/i });

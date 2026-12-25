@@ -13,7 +13,6 @@ import {
   ShieldCheck,
   Sliders,
   Sun,
-  UserCheck,
   X,
 } from 'lucide-react';
 import { hasPermission } from '../lib/authClient';
@@ -92,9 +91,12 @@ export default function Navbar({
             onClick={() => selectTab(navItems[0]?.id || 'gate')}
             className="hidden lg:flex items-center gap-2 font-bold text-base tracking-tight whitespace-nowrap"
           >
-            <span className="w-9 h-9 rounded-xl bg-primary text-primary-content flex items-center justify-center shrink-0">
-              <UserCheck className="w-4 h-4" aria-hidden="true" />
-            </span>
+            <img
+              src="/logo.png"
+              alt=""
+              aria-hidden="true"
+              className="w-9 h-9 rounded-xl object-cover shrink-0 shadow-xs"
+            />
             <span>{t('brand')}</span>
           </button>
 
@@ -110,9 +112,12 @@ export default function Navbar({
             onClick={() => selectTab(navItems[0]?.id || 'gate')}
             className="flex lg:hidden items-center justify-center gap-1.5 font-bold text-sm sm:text-base tracking-tight whitespace-nowrap truncate"
           >
-            <span className="w-8 h-8 rounded-lg bg-primary text-primary-content flex items-center justify-center shrink-0">
-              <UserCheck className="w-4 h-4" aria-hidden="true" />
-            </span>
+            <img
+              src="/logo.png"
+              alt=""
+              aria-hidden="true"
+              className="w-8 h-8 rounded-lg object-cover shrink-0 shadow-xs"
+            />
             <span className="truncate">{t('brand')}</span>
           </button>
 

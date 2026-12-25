@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Eye, EyeOff, KeyRound, Languages, Lock, Phone, Search, ShieldCheck } from 'lucide-react';
+import { Eye, EyeOff, KeyRound, Languages, Lock, Phone, Search } from 'lucide-react';
 import { authClient } from '../lib/authClient';
 import { useI18n } from '../lib/i18nContext';
 import api from '../services/api';
@@ -62,9 +62,11 @@ export default function Login({ onLogin, onOpenLookup, onOpenKiosk }) {
         <div className="card bg-base-100 border border-base-300 shadow-sm">
           <div className="card-body p-6 sm:p-8 gap-4">
             <div className="flex items-center gap-3">
-              <div className="w-11 h-11 rounded-xl bg-primary text-primary-content flex items-center justify-center shrink-0">
-                <ShieldCheck className="w-6 h-6" aria-hidden="true" />
-              </div>
+              <img
+                src="/logo.png"
+                alt="GBI Visitor Portal logo"
+                className="w-11 h-11 rounded-xl object-cover shrink-0 shadow-xs"
+              />
               <div>
                 <h1 className="text-xl font-bold tracking-tight">{t('loginTitle')}</h1>
                 <p className="text-xs text-base-content/70">{t('loginSubtitle')}</p>
